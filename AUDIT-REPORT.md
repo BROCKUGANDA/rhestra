@@ -297,3 +297,18 @@ unchanged at 9,915,906,449 lovelace. This is a deployed-byte-code
 property recorded for the record, not an audit opinion; validators and
 builders remain **unaudited**. Details: `off-chain/E2E-REPORT.md` §10,
 `DEPLOYMENT.md` "Update 2026-12-11 (fifth)".
+
+### Addendum — 2026-12-11 (fixed commitment validator redeployed to preprod)
+
+The backend audit's `ExpireUnfunded` collateral-theft fix
+(`AUDIT-FIXES-BACKEND.md` finding #1) is now live on-chain: fixed
+`commitment.commitment.spend` script hash
+`96572ca5e0b8b6f059e0ac6e77d7f04acaa0de10e08ff027766fb55d`
+(address `addr_test1wzt9wt99uzutduzeuzkxua7h7p9v4gx7zrsglup8wehm2hgx2l2st`,
+ref tx `50688177…6703`, block 5517010) is the CURRENT deployment; the old
+`eb354e6c…57bb3c3` script is superseded-vulnerable (the two locked
+Settling UTxOs remain there, unaffected). Giftcard mint duplicate ref
+deployed (block 5517017); redeem duplicate did not land after bounded
+retries (stale-provider spent-input rejections; original ref UTxO
+remains valid). Deployer balance 9,915,104,867 lovelace. Details:
+`DEPLOYMENT.md` "Update 2026-12-11 (sixth)".

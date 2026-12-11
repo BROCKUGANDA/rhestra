@@ -13,11 +13,17 @@ DevKit devnet (`devnet/`) runs the generated end-to-end smoke test locally.
 
 > **Status, stated plainly:** reference scripts are **deployed to Cardano
 > preprod** (2026-12-11; tx hashes/blocks/script addresses in
-> [DEPLOYMENT.md](DEPLOYMENT.md)) and a full commitment lifecycle **settled
-> on-chain** (execute-settle block 5516537). Two earlier E2E commitments
-> (15 ADA each) **remain locked in Settling** — min-UTxO payout guard;
-> disclosed in [off-chain/E2E-REPORT.md](off-chain/E2E-REPORT.md) §9, not
-> hidden. The frontend is live at
+> [DEPLOYMENT.md](DEPLOYMENT.md)). The **CURRENT** `commitment.commitment.spend`
+> script is the fixed build (`96572ca5…fb55d`, reference tx block 5517010)
+> carrying the `ExpireUnfunded` collateral-theft fix; the earlier script
+> (`eb354e6c…57bb3c3`, block 5516429) is **superseded-vulnerable** — do not
+> deploy new commitments against it. A full commitment lifecycle **settled
+> on-chain** under that superseded script (execute-settle block 5516537).
+> Two earlier E2E commitments (15 ADA each, 30 ADA total) **remain locked in
+> Settling** at the superseded script address — min-UTxO payout guard, proven
+> unrecoverable at those bytes and unaffected by the redeploy; disclosed in
+> [off-chain/E2E-REPORT.md](off-chain/E2E-REPORT.md) §10 and DEPLOYMENT.md
+> (fifth/sixth updates), not hidden. The frontend is live at
 > [rhestra.aiazimara.com](https://rhestra.aiazimara.com). Validators and
 > builders remain **unaudited** — a settled preprod run demonstrates
 > behavior, not safety; no audit is claimed. The app still labels its chain
@@ -49,7 +55,7 @@ flowchart TB
     CB -->|"build + submit txs"| W{"Wallet (CIP-30)"}
     DEV["devnet/ — Yaci DevKit<br/>local chain + faucet"] -.->|"INDEXER_URL"| CB
     ENG -.->|"mode: simulated unless<br/>Koios preprod adapter"| CHAIN[("Cardano preprod<br/>DEPLOYED 2026-12-11")]
-    VAL -.->|"reference scripts live<br/>(blocks 5516429–5516434)"| CHAIN
+    VAL -.->|"reference scripts live<br/>(fixed commitment block 5517010)"| CHAIN
 ```
 
 ## Quickstart
@@ -120,31 +126,36 @@ rhestra-final/
 
 ## Contracts / script manifest
 
-**Preprod status: DEPLOYED (2026-12-11).** [DEPLOYMENT.md](DEPLOYMENT.md)
-("Update 2026-12-11 (fourth)") is the manifest of record. Deployed
-reference scripts (deployer wallet, verified via Koios `tx_info`):
+**Preprod status: DEPLOYED (2026-12-11); fixed commitment script CURRENT.**
+[DEPLOYMENT.md](DEPLOYMENT.md) ("Update 2026-12-11 (sixth)") is the manifest
+of record. Current reference scripts (deployer wallet, verified via Koios
+`tx_info`):
 
 | Validator | Script hash | Script address | Tx hash | Block |
 |---|---|---|---|---|
-| `commitment.commitment.spend` (parameterised) | `eb354e6c…57bb3c3` | `addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d` | `9ad58e4848369ff0ea76b80bf06f992c64f5db3358cc3726ce39874eb25b3714` | 5516429 |
-| `giftcard.gift_card.mint` (raw) | `a8df9ca1…4d85b` | `addr_test1wz5dl89p0zyc8k8tj6mftxeg74jd9sg96angd79geu3askc70zz9s` | `57758023ecfc07edee3d1f5ff29a3a59b697b96ac1a057fa7738927443c4dc48` | 5516432 |
-| `giftcard.redeem.spend` (raw) | `384477cc…00bad793` | `addr_test1wquyga7vu2d0n2zr45e2uu85yslcr6mr8yrw4vapqzad0ycae9vag` | `a9b155b5764c2561889c2f9e88465f616ef6d68628a8c87205ff84cbe910ca1d` | 5516434 |
+| `commitment.commitment.spend` (parameterised, **fixed — CURRENT**) | `96572ca5…fb55d` | `addr_test1wzt9wt99uzutduzeuzkxua7h7p9v4gx7zrsglup8wehm2hgx2l2st` | `506881779e28944f4873f1a16d6e65a70fdf8ddce20b08583671abd29b0b6703` | 5517010 |
+| `giftcard.gift_card.mint` (raw) | `a8df9ca1…4d85b` | `addr_test1wz5dl89p0zyc8k8tj6mftxeg74jd9sg96angd79geu3askc70zz9s` | `5f0b55b41cd1ac6ffc9f3cd15b549dfefab7d6043d7dcfebcba9ca3e015ed09a` (duplicate ref; original block 5516432) | 5517017 |
+| `giftcard.redeem.spend` (raw) | `384477cc…00bad793` | `addr_test1wquyga7vu2d0n2zr45e2uu85yslcr6mr8yrw4vapqzad0ycae9vag` | `a9b155b5764c2561889c2f9e88465f616ef6d68628a8c87205ff84cbe910ca1d` (duplicate redeploy did not land; original ref still valid) | 5516434 |
 
-Full lifecycle settled on-chain (run 3: execute-settle
-`fad1dd0f30d1635ba6bed685020c63a68c3acfc1f9072b091417c42a78c748ff`,
-block 5516537; principal 4+6 ADA, yield 1+1.5 ADA, collateral 5 ADA —
-E2E-REPORT §9). **Disclosure:** E2E runs 1–2 (15 ADA each) remain locked
-in `Settling` at the script address — their fee/yield payout lines fell
-below ledger min-UTxO and the builder correctly refused; recovery needs a
-director decision (builder/validator change), not attempted. Script
-fixes that unblocked deployment (deploy script only, no validator logic
-changed): Demeter host `demeter.run` → `dmtr.host`
-(`<key>.cardano-preprod.blockfrost-m1.dmtr.host`) and stale Mesh v1 fluent
-builder calls replaced with the Mesh 2.0.1 v2 parts API. Genesis params
-applied: `PREPROD_SYSTEM_START_MS=1655683200000`,
-`PREPROD_SLOT_LENGTH_MS=1000`. Contracts remain **unaudited**.
+**Superseded-vulnerable:** the previous `commitment.commitment.spend`
+(`eb354e6c…57bb3c3`, `addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d`,
+tx `9ad58e48…3714`, block 5516429) — its `ExpireUnfunded` did not require the
+collateral return (collateral-theft gap fixed in the current script). Do not
+deploy new commitments against it.
 
-Blueprint validators (from `blueprint/plutus.json`, sha256 `d11f269a…`):
+Full lifecycle settled on-chain under the superseded script (run 3:
+execute-settle `fad1dd0f…c748ff`, block 5516537; principal 4+6 ADA, yield
+1+1.5 ADA, collateral 5 ADA — E2E-REPORT §9). **Disclosure:** E2E runs 1–2
+(15 ADA each, 30 ADA total) remain locked in `Settling` at the superseded
+script address — their fee/yield payout lines fell below ledger min-UTxO and
+the builder correctly refused; the fifth update proves them unrecoverable at
+those bytes, and only the superseded bytes can spend them, so the redeploy
+does not affect them. Genesis params applied:
+`PREPROD_SYSTEM_START_MS=1655683200000`, `PREPROD_SLOT_LENGTH_MS=1000`.
+Deployer balance after redeploy: ~9,915.1 ADA (9,915,104,867 lovelace).
+Contracts remain **unaudited**.
+
+Blueprint validators (from `blueprint/plutus.json`, sha256 `5d0042f5…`):
 
 | Blueprint title | Kind | Origin |
 |---|---|---|
@@ -165,10 +176,10 @@ Fresh runs on the development host (Windows 11 + WSL Ubuntu for the devnet),
 
 | Check | Command | Result |
 |---|---|---|
-| Aiken validators | `just test-on-chain` (`aiken check`) | **41 checks, 0 errors, 0 warnings** |
-| Blueprint reproducibility | `just build` then compare | regenerates **byte-identical** (sha256 `d11f269aac8a22ddd…`) |
-| Off-chain builders | `npm test` in `off-chain/` | **15 passed, 1 skipped** (contract integration self-skips without a devnet) |
-| App unit tests | `just test-app` (vitest) | **20 passed** (waterfall conservation, refunds, transition matrix, adapters) |
+| Aiken validators | `just test-on-chain` (`aiken check`) | **45 checks, 0 errors, 0 warnings** |
+| Blueprint reproducibility | `just build` then compare | regenerates **byte-identical** at sha256 `5d0042f5…` (current blueprint; older `d11f269a…` was superseded by the fixed-validator rebuild) |
+| Off-chain builders | `npm test` in `off-chain/` | **20 passed, 1 skipped** (contract integration self-skips without a devnet) |
+| App unit tests | `just test-app` (vitest) | **51 passed** (waterfall conservation, refunds, transition matrix, adapters, audit + export suites) |
 | App production build | `just build-app` | **pass** |
 | Yaci DevKit devnet e2e | `CARDANO_INIT_REQUIRE_DEVNET=1 sh scripts/devnet-test.sh` (WSL) | **pass** — indexer at height 34, 6 blueprint validators loaded, faucet top-up confirmed |
 | Production/protocol verify scripts | `just verify` | **ALL PASS / 48 PASS** per [AUDIT-REPORT.md](AUDIT-REPORT.md) §5 — ⚠ **fresh-state caveat:** both suites share one mutable state file and the in-memory rate limiter; stop the server, delete `rhestra/.data`, restart, and run one suite at a time, or they fail spuriously |
@@ -220,10 +231,14 @@ is decided.
 
 ## Deployment
 
-- **Chain contracts: DEPLOYED to preprod** 2026-12-11 (reference scripts,
-  blocks 5516429/5516432/5516434; lifecycle settled block 5516537) —
-  see the manifest table above and [DEPLOYMENT.md](DEPLOYMENT.md).
-  Runs 1–2 remain locked in Settling (disclosed there + E2E-REPORT §9).
+- **Chain contracts: DEPLOYED to preprod** 2026-12-11 — CURRENT fixed
+  commitment reference script block 5517010 (`96572ca5…fb55d`); giftcard refs
+  blocks 5516434 (redeem) / 5517017 (mint duplicate); the earlier commitment
+  script (`eb354e6c…`, block 5516429) is superseded-vulnerable and the settled
+  lifecycle (block 5516537) ran under it — see the manifest table above and
+  [DEPLOYMENT.md](DEPLOYMENT.md) (sixth update).
+  Runs 1–2 (30 ADA) remain locked in Settling at the superseded address
+  (disclosed there + E2E-REPORT §10).
 - **Frontend:** live at [rhestra.aiazimara.com](https://rhestra.aiazimara.com)
   (VPS compose + edge; canonical `docs/DOMAIN-DEPLOYMENT.md`). The
   GitHub self-hosted workflow below is the reproducible redeploy path.
@@ -244,7 +259,7 @@ is decided.
 | just | **1.58.0** |
 | Node.js | 22 LTS in CI; verified locally on v26.7.0 (npm 11.19.0) |
 | Yaci DevKit | **@bloxbean/yaci-devkit 0.12** |
-| Blueprint | CIP-57, sha256 `d11f269aac8a22ddbbbe21ac766bc8cd45a1e85545e4198f50e8455a2110e4cc` |
+| Blueprint | CIP-57, sha256 `5d0042f5ed9abd1c5a8ffe870cd6ac50e7b7746a38656bc2b7618391915464a6` |
 
 ## Provenance (history note for judges)
 
