@@ -9,5 +9,9 @@ export const dynamic = "force-dynamic";
  * mode:"simulated" (ChainSim fallback), never a faked "preprod".
  */
 export async function GET() {
-  return NextResponse.json({ chain: await refreshChain() });
+  try {
+    return NextResponse.json({ chain: await refreshChain() });
+  } catch {
+    return NextResponse.json({ error: "internal", message: "Chain snapshot unavailable." }, { status: 500 });
+  }
 }

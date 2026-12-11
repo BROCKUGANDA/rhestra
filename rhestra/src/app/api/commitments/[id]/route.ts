@@ -9,6 +9,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!/^CM-[A-Z0-9]{4,10}$/.test(id)) {
+    return NextResponse.json({ error: "bad_id", message: "Malformed commitment id." }, { status: 400 });
+  }
   try {
     const commitment = getCommitment(id);
     const s = getState();
@@ -54,6 +57,6 @@ export async function GET(
     if (e instanceof ProtocolError) {
       return NextResponse.json({ error: e.code, message: e.message }, { status: 404 });
     }
-    throw e;
+    return NextResponse.json({ error: "internal", message: "Failed to load this commitment." }, { status: 500 });
   }
 }

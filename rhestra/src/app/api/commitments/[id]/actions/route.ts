@@ -87,14 +87,7 @@ export async function POST(
     );
   }
   const body = parsed.data;
-  const digest = idempotencyKeyOf(req, rawBody);
-  const cached = findIdempotent(digest);
-  if (cached) {
-    return new NextResponse(cached.body, {
-      status: cached.status,
-      headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
-    });
-  }
+  const digest = idempotencyKeyOf(req, { commitmentId: id, body: rawBody });
 
   try {
     const capability = ACTION_CAPABILITY[body.action as keyof typeof ACTION_CAPABILITY];
@@ -111,6 +104,20 @@ export async function POST(
       return NextResponse.json({ error: "not_found", message: `Commitment ${id} not found.` }, { status: 404 });
     }
     if (capability === "publish") requireOrgScope(session!, commitment.orgId);
+    // Replay only after capability + org scope checks pass.
+    const cached = findIdempotent(digest);
+    if (cached) {
+      return new NextResponse(cached.body, {
+        status: cached.status,
+        headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
+      });
+    }
+    if (body.action === "fund" && body.amount === undefined) {
+      return NextResponse.json({ error: "invalid_body", message: "fund requires amount." }, { status: 400 });
+    }
+    if (body.action === "publish_evidence" && !body.sha256) {
+      return NextResponse.json({ error: "invalid_body", message: "publish_evidence requires a sha256 digest." }, { status: 400 });
+    }
 
     const result = await withProtocolLock(async () => {
       switch (body.action) {

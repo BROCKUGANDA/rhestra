@@ -56,14 +56,18 @@ export async function callCommitmentAction(
   action: string,
   payload: Record<string, unknown> = {}
 ): Promise<{ ok: boolean; message: string; txHash?: string }> {
-  const res = await fetch(`/api/commitments/${commitmentId}/actions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, ...payload }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    return { ok: false, message: data.message ?? "The validator rejected this action." };
+  try {
+    const res = await fetch(`/api/commitments/${encodeURIComponent(commitmentId)}/actions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { message?: string; txHash?: string };
+    if (!res.ok) {
+      return { ok: false, message: data.message ?? "The validator rejected this action." };
+    }
+    return { ok: true, message: data.message ?? "Action completed.", txHash: data.txHash };
+  } catch {
+    return { ok: false, message: "Network error while submitting the action. Check your connection and retry." };
   }
-  return { ok: true, message: data.message, txHash: data.txHash };
 }

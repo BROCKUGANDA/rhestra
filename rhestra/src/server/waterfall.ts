@@ -32,8 +32,45 @@ export interface WaterfallInput {
   collateralRelease?: boolean;
 }
 
+/**
+ * Exact floor(a * b / denom) via BigInt. JS number products overflow
+ * integer precision above 2^53 (amounts up to ~1e15 lovelace are accepted
+ * at the API boundary, and amount * pool products exceed 2^53 well below
+ * that), which silently skews pro-rata shares by whole base units.
+ */
+function mulDivFloor(a: number, b: number, denom: number): number {
+  return Number((BigInt(a) * BigInt(b)) / BigInt(denom));
+}
+
+function requireSafeInt(value: number, label: string, min: number): number {
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new RangeError(`${label} must be a safe integer >= ${min}; got ${value}`);
+  }
+  return value;
+}
+
 export function computeWaterfall(input: WaterfallInput): WaterfallResult {
   const { commitment, reservations, params, repaymentInput } = input;
+  // Guard the money inputs before any arithmetic: a fee+penalty above
+  // 100% (or a negative/NaN/fractional input) would drive `remaining`
+  // negative and emit negative pools — the Aiken validator asserts the
+  // same bounds (commitment.ak ExecuteSettle).
+  requireSafeInt(repaymentInput, "repaymentInput", 0);
+  const settlementFeeBps = requireSafeInt(params.settlementFeeBps, "settlementFeeBps", 0);
+  if (settlementFeeBps > 10_000) {
+    throw new RangeError(`settlementFeeBps must be <= 10000 (100%); got ${settlementFeeBps}`);
+  }
+  const penaltyBps =
+    input.penaltyBps === undefined ? 0 : requireSafeInt(input.penaltyBps, "penaltyBps", 0);
+  if (penaltyBps > 10_000) {
+    throw new RangeError(`penaltyBps must be <= 10000 (100%); got ${penaltyBps}`);
+  }
+  if (settlementFeeBps + penaltyBps > 10_000) {
+    throw new RangeError(
+      `settlementFeeBps + penaltyBps must be <= 10000 (100%); got ${settlementFeeBps + penaltyBps}`,
+    );
+  }
+  requireSafeInt(commitment.collateral.postedAmount, "collateral.postedAmount", 0);
   const asset = commitment.asset;
   const lines: WaterfallLine[] = [];
   let remaining = repaymentInput;
@@ -44,9 +81,7 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
   const treasury = params.treasuryAddress;
 
   // 1. Protocol settlement fee
-  const settlementFee = Math.floor(
-    (repaymentInput * params.settlementFeeBps) / 10_000
-  );
+  const settlementFee = mulDivFloor(repaymentInput, settlementFeeBps, 10_000);
   if (settlementFee > 0) {
     lines.push({
       rank: rank++,
@@ -62,9 +97,7 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
   }
 
   // 2. Late penalty, if any
-  const penalty = input.penaltyBps
-    ? Math.floor((repaymentInput * input.penaltyBps) / 10_000)
-    : 0;
+  const penalty = mulDivFloor(repaymentInput, penaltyBps, 10_000);
   if (penalty > 0) {
     lines.push({
       rank: rank++,
@@ -81,9 +114,13 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
 
   // 3 + 4. Provider principal then yield, pro rata on shortfall
   const active = reservations.filter((r) => r.status === "active");
+  for (const r of active) {
+    requireSafeInt(r.amount, `reservation ${r.id} amount`, 0);
+    requireSafeInt(r.yieldBps, `reservation ${r.id} yieldBps`, 0);
+  }
   const principalDue = active.reduce((s, r) => s + r.amount, 0);
   const yieldDue = active.reduce(
-    (s, r) => s + Math.floor((r.amount * r.yieldBps) / 10_000),
+    (s, r) => s + mulDivFloor(r.amount, r.yieldBps, 10_000),
     0
   );
   const shortfall = remaining < principalDue + yieldDue;
@@ -100,7 +137,7 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
     share:
       principalDue === 0
         ? 0
-        : Math.floor((r.amount * principalPool) / principalDue),
+        : mulDivFloor(r.amount, principalPool, principalDue),
   }));
   for (const { r, share } of principalShares) {
     const amount = share;
@@ -117,11 +154,25 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
       principalLeft -= amount;
     }
   }
-  // Fold rounding remainder into the largest principal line so conservation is exact.
-  if (principalLeft !== 0 && lines.length > 0) {
+  // Fold the rounding remainder into the FIRST principal line in
+  // reservation order. When every share floors to 0 no principal line
+  // exists yet: create one for the first reservation carrying the full
+  // residue, mirroring the yield branch below and the Aiken
+  // lines_from_shares rule — otherwise conservation.difference != 0.
+  if (principalLeft > 0) {
     const firstPrincipal = lines.find((l) => l.role === "provider_principal");
     if (firstPrincipal) {
       firstPrincipal.amount += principalLeft;
+    } else if (principalShares[0]) {
+      lines.push({
+        rank: rank++,
+        to: principalShares[0].r.providerId,
+        toLabel: principalShares[0].r.providerLabel,
+        role: "provider_principal",
+        amount: principalLeft,
+        asset,
+        note: `Principal repayment, reservation ${principalShares[0].r.id} (rounding residue)`,
+      });
     }
   }
 
@@ -131,7 +182,7 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
     const amount =
       principalDue === 0
         ? 0
-        : Math.floor((r.amount * yieldPool) / principalDue);
+        : mulDivFloor(r.amount, yieldPool, principalDue);
     if (amount > 0) {
       lines.push({
         rank: rank++,
@@ -157,7 +208,7 @@ export function computeWaterfall(input: WaterfallInput): WaterfallResult {
         role: "provider_yield",
         amount: yieldLeft,
         asset,
-        note: `Provider yield residual`,
+        note: `Provider yield ${principalShares[0].r.yieldBps} bps, reservation ${principalShares[0].r.id} (rounding residue)`,
       });
     }
   }
@@ -218,14 +269,18 @@ export function computeRefundSplit(
   reservations: Reservation[],
   recoverable: number
 ): { reservationId: string; providerId: string; providerLabel: string; amount: number }[] {
+  requireSafeInt(recoverable, "recoverable", 0);
   const active = reservations.filter(
     (r) => r.status === "active" || r.status === "defaulted"
   );
+  for (const r of active) {
+    requireSafeInt(r.amount, `reservation ${r.id} amount`, 0);
+  }
   const due = active.reduce((s, r) => s + r.amount, 0);
   if (due === 0) return [];
   let left = recoverable;
   const rows = active.map((r) => {
-    const amount = Math.floor((r.amount * recoverable) / due);
+    const amount = mulDivFloor(r.amount, recoverable, due);
     left -= amount;
     return {
       reservationId: r.id,

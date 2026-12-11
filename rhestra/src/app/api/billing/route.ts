@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     plans: PLANS,
     provider: paymentProviderInfo(),
     subscription: orgId ? s.subscriptions.find((x) => x.orgId === orgId) ?? null : null,
-    invoices: orgId ? s.invoices.filter((i) => i.orgId === orgId).sort((a, b) => b.createdAt - a.createdAt) : s.invoices.slice(-20).reverse(),
+    invoices: orgId ? s.invoices.filter((i) => i.orgId === orgId).sort((a, b) => b.createdAt - a.createdAt) : [],
   });
 }
 
@@ -41,13 +41,6 @@ const checkoutSchema = z.discriminatedUnion("action", [
 export async function POST(req: NextRequest) {
   const rawBody = await req.json().catch(() => null);
   const digest = idempotencyKeyOf(req, rawBody);
-  const cached = findIdempotent(digest);
-  if (cached) {
-    return new NextResponse(cached.body, {
-      status: cached.status,
-      headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
-    });
-  }
   const parsed = checkoutSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json(
@@ -60,6 +53,15 @@ export async function POST(req: NextRequest) {
   try {
     const session = readSessionFromRequest(req);
     requireCapability(session, "billing_checkout");
+    // Replay is checked only after authorization: a cached success must
+    // never be served to a different (or unauthenticated) caller.
+    const cached = findIdempotent(digest);
+    if (cached) {
+      return new NextResponse(cached.body, {
+        status: cached.status,
+        headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
+      });
+    }
     const orgId = session!.orgId ?? "org_kilifi";
 
     const result = await withProtocolLock(async () => {
@@ -90,7 +92,8 @@ export async function POST(req: NextRequest) {
           );
         }
         const invoice = s.invoices.find((i) => i.reference === body.reference);
-        if (!invoice) {
+        if (!invoice || invoice.orgId !== orgId) {
+          // Same 404 for foreign references: do not confirm other orgs' invoices exist.
           return NextResponse.json({ error: "not_found", message: "Invoice not found." }, { status: 404 });
         }
         // Sandbox ledger settles, then the invoice ledger mirrors it.
@@ -143,9 +146,11 @@ export async function POST(req: NextRequest) {
     return result;
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Billing request failed.";
-    const status = msg.includes("authorized") || msg.includes("Sign in") ? 403 : 422;
-    const res = NextResponse.json({ error: "billing_failed", message: msg }, { status });
-    rememberIdempotent(digest, status, JSON.stringify({ error: "billing_failed", message: msg }));
+    const isAuth = msg.includes("authorized") || msg.includes("Sign in");
+    const status = isAuth ? 403 : 422;
+    const message = isAuth ? msg : "Billing request failed.";
+    const res = NextResponse.json({ error: "billing_failed", message }, { status });
+    rememberIdempotent(digest, status, JSON.stringify({ error: "billing_failed", message }));
     return res;
   }
 }

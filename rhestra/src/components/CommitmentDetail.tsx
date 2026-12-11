@@ -31,6 +31,7 @@ import { CATEGORY_LABEL, type Commitment, type Reservation } from "@/lib/protoco
 import type { CommitmentDetail, WaterfallPreview } from "@/lib/protocol/api";
 import { useAppState } from "@/lib/client/store";
 import { callCommitmentAction } from "@/components/ModuleFrame";
+import { buildEvidenceBundle, downloadTextFile, evidenceBundleFileName } from "@/lib/client/export";
 
 /* ------------------------------------------------------------------ */
 
@@ -46,6 +47,8 @@ function WaterfallTabs({ full, partial }: { full: WaterfallPreview; partial: Wat
         ].map((t) => (
           <button
             key={t.id}
+            type="button"
+            aria-pressed={mode === t.id}
             onClick={() => setMode(t.id as typeof mode)}
             className={`rounded-full border px-3 py-1 text-2xs transition-colors duration-micro ${
               mode === t.id
@@ -85,6 +88,7 @@ export function CommitmentDetailDrawer({
 }) {
   const { refresh, pushToast, wallet, simulate, playTone, buzz, can } = useAppState();
   const [detail, setDetail] = useState<CommitmentDetail | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [fundAmount, setFundAmount] = useState("");
   const [poolId, setPoolId] = useState("");
@@ -94,15 +98,27 @@ export function CommitmentDetailDrawer({
     if (!commitmentId) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/commitments/${commitmentId}`, { cache: "no-store" });
-      const data = await res.json();
+      const res = await fetch(`/api/commitments/${encodeURIComponent(commitmentId)}`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.commitment) {
+        setDetail(null);
+        setLoadError(data?.message ?? "This commitment could not be loaded. It may have been removed, or the API is unavailable.");
+        return;
+      }
       setDetail(data);
+      setLoadError(null);
+    } catch {
+      setDetail(null);
+      setLoadError("Network error while loading this commitment. Check your connection and retry.");
     } finally {
       setLoading(false);
     }
   }, [commitmentId]);
 
   useEffect(() => {
+    // Never show the previous commitment while the next one loads.
+    setDetail(null);
+    setLoadError(null);
     void load();
   }, [load]);
 
@@ -126,17 +142,20 @@ export function CommitmentDetailDrawer({
       if (!commitmentId) return;
       if (!requireWallet()) return;
       setBusy(action);
-      const result = await callCommitmentAction(commitmentId, action, payload);
-      setBusy(null);
-      if (result.ok) {
-        pushToast({ title: result.message, detail: result.txHash ? `tx ${shortHash(result.txHash)}` : undefined, tone: "success" });
-        playTone(tone);
-        buzz();
-        await load();
-        await refresh();
-      } else {
-        pushToast({ title: "Action rejected", detail: result.message, tone: "error" });
-        playTone("warning");
+      try {
+        const result = await callCommitmentAction(commitmentId, action, payload);
+        if (result.ok) {
+          pushToast({ title: result.message, detail: result.txHash ? `tx ${shortHash(result.txHash)}` : undefined, tone: "success" });
+          playTone(tone);
+          buzz();
+          await load();
+          await refresh();
+        } else {
+          pushToast({ title: "Action rejected", detail: result.message, tone: "error" });
+          playTone("warning");
+        }
+      } finally {
+        setBusy(null);
       }
     },
     [commitmentId, requireWallet, pushToast, playTone, buzz, load, refresh]
@@ -164,21 +183,42 @@ export function CommitmentDetailDrawer({
     }
     // Simulated signing + submission through the wallet adapter.
     setBusy("fund");
-    const signRes = await fetch("/api/wallet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "sign", simulate, amountLovelace: amount, purpose: `fund:${c.id}` }),
-    });
-    const signData = await signRes.json();
-    setBusy(null);
-    if (!signRes.ok) {
-      pushToast({ title: "Transaction not submitted", detail: signData.message, tone: "error" });
+    try {
+      const signRes = await fetch("/api/wallet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sign", simulate, amountLovelace: amount, purpose: `fund:${c.id}` }),
+      });
+      const signData = (await signRes.json().catch(() => ({}))) as { message?: string };
+      if (!signRes.ok) {
+        pushToast({ title: "Transaction not submitted", detail: signData.message ?? "The wallet declined to sign this transaction.", tone: "error" });
+        playTone("warning");
+        return;
+      }
+    } catch {
+      pushToast({ title: "Transaction not submitted", detail: "Network error while contacting the wallet service.", tone: "error" });
       playTone("warning");
       return;
+    } finally {
+      setBusy(null);
     }
     await act("fund", { amount, poolId: poolId || undefined, providerId: "p_demo", providerLabel: wallet.walletName === "Nami" ? "Keziah Okafor" : `${wallet.walletName} wallet` }, "allocation");
     setFundAmount("");
   }, [detail, wallet, fundAmount, poolId, simulate, pushToast, playTone, act]);
+
+  const exportBundle = useCallback(() => {
+    if (!detail) return;
+    const ok = downloadTextFile(
+      evidenceBundleFileName(detail.commitment.id),
+      JSON.stringify(buildEvidenceBundle(detail), null, 2),
+      "application/json"
+    );
+    pushToast(
+      ok
+        ? { title: "Evidence bundle downloaded", detail: `${detail.commitment.id}: commitment, reservations, evidence, attestations and waterfall projections.`, tone: "success" }
+        : { title: "Download unavailable", detail: "Your browser blocked the file download.", tone: "error" }
+    );
+  }, [detail, pushToast]);
 
   const c = detail?.commitment;
   const meta = c ? STATUS_META[c.status] : null;
@@ -296,7 +336,7 @@ export function CommitmentDetailDrawer({
 
   const body = () => {
     if (loading && !detail) return <SkeletonBlock h={480} />;
-    if (!detail || !c) return <ErrorState title="Commitment unavailable" detail="The protocol index did not return this commitment." onRetry={() => void load()} />;
+    if (!detail || !c) return <ErrorState title="Commitment unavailable" detail={loadError ?? "The protocol index did not return this commitment."} onRetry={() => void load()} />;
     return (
       <div className="space-y-5">
         {/* Actions by state */}
@@ -358,7 +398,15 @@ export function CommitmentDetailDrawer({
         </Panel>
 
         <Panel>
-          <SectionHeading title="Evidence & attestations" note="Hashes prove publication, not truth. Oracle facts carry counterparty risk." />
+          <SectionHeading
+            title="Evidence & attestations"
+            note="Hashes prove publication, not truth. Oracle facts carry counterparty risk."
+            action={
+              <Button size="sm" variant="secondary" onClick={exportBundle} title="Download a JSON bundle: commitment, reservations, evidence, attestations and waterfall projections">
+                Export evidence bundle
+              </Button>
+            }
+          />
           {c.evidence.length === 0 && c.attestations.length === 0 ? (
             <p className="text-xs text-mist">No evidence published yet.</p>
           ) : (

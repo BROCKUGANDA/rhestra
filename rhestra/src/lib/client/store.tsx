@@ -311,6 +311,7 @@ export function AppStateProvider({
         playToneRef.current?.("confirm");
         return true;
       } catch {
+        pushToast({ title: "Identity change failed", detail: "Network error while issuing the session. Try again.", tone: "error" });
         return false;
       }
     },
@@ -320,6 +321,8 @@ export function AppStateProvider({
   const signOutSession = useCallback(async () => {
     try {
       await fetch("/api/session", { method: "DELETE" });
+    } catch {
+      // Cookie clearing is best-effort; local state resets regardless.
     } finally {
       setSession(null);
       pushToast({ title: "Signed out", detail: "Read-only visitor session.", tone: "info" });
@@ -327,11 +330,20 @@ export function AppStateProvider({
   }, [pushToast]);
 
   const discoverWallets = useCallback(async (mode: SimulateMode) => {
-    const res = await fetch(`/api/wallet?simulate=${mode}`);
-    const data = await res.json();
-    setWallets(data.wallets);
-    return data.wallets as WalletDescriptor[];
-  }, []);
+    try {
+      const res = await fetch(`/api/wallet?simulate=${mode}`);
+      if (!res.ok) throw new Error(`Wallet discovery returned ${res.status}`);
+      const data = await res.json();
+      const list = Array.isArray(data.wallets) ? (data.wallets as WalletDescriptor[]) : [];
+      setWallets(list);
+      return list;
+    } catch {
+      setWallets([]);
+      setWalletState("unavailable");
+      pushToast({ title: "Wallet discovery failed", detail: "Could not reach the wallet service. Try again shortly.", tone: "error" });
+      return [];
+    }
+  }, [pushToast]);
 
   const playTone = useCallback(
     (tone: ToneName) => {
@@ -383,6 +395,8 @@ export function AppStateProvider({
   );
   const buzzRef = useRef(buzz);
   buzzRef.current = buzz;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
 
   const connectWallet = useCallback(
     async (walletId: string, mode: SimulateMode) => {
@@ -423,9 +437,10 @@ export function AppStateProvider({
         playToneRef.current?.("confirm");
         buzzRef.current?.();
         // Connecting a wallet implies an organization identity for RBAC.
-        setSession((current) => {
-          if (current) return current;
-          void (async () => {
+        // (No side effects inside a state updater: StrictMode may invoke
+        // updaters twice, which would double-issue the session.)
+        if (!sessionRef.current) {
+          try {
             const res2 = await fetch("/api/session", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -435,12 +450,19 @@ export function AppStateProvider({
               const d2 = await res2.json();
               if (d2.ok) setSession(d2.session);
             }
-          })();
-          return current;
-        });
+          } catch {
+            // Wallet stays connected; identity can be set from the top bar.
+          }
+        }
         return true;
       } catch {
         setWalletState("unavailable");
+        pushToast({
+          title: "Wallet connection failed",
+          detail: "Network error while contacting the wallet service.",
+          tone: "error",
+        });
+        playToneRef.current?.("warning");
         return false;
       }
     },

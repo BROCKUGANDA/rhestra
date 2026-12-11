@@ -15,7 +15,7 @@ import type { ChainState } from "@/lib/protocol/types";
  * would honor.
  */
 
-const DATA_DIR = path.join(process.cwd(), ".data");
+const DATA_DIR = process.env.RHESTRA_DATA_DIR || path.join(process.cwd(), ".data");
 const DATA_FILE = path.join(DATA_DIR, "rhestra-state.json");
 
 let state: SeedState | null = null;
@@ -71,6 +71,19 @@ function maybeRefreshChain(): void {
   });
 }
 
+/** Preserve an unreadable/invalid state file for forensics before reseeding. */
+function backupCorruptFile(err?: unknown): void {
+  try {
+    const backup = `${DATA_FILE}.corrupt-${Date.now()}`;
+    renameSync(DATA_FILE, backup);
+    console.error(
+      `[rhestra:store] corrupt state file backed up to ${backup}${err ? `: ${String(err).slice(0, 200)}` : ""}`,
+    );
+  } catch {
+    console.error("[rhestra:store] corrupt state file could not be backed up; reseeding");
+  }
+}
+
 function load(): SeedState {
   if (state) return state;
   if (existsSync(DATA_FILE)) {
@@ -83,15 +96,11 @@ function load(): SeedState {
         chain = new ChainSim({ startedAt: parsed.seededAt });
         return state;
       }
+      // Valid JSON but not a protocol state: preserve it before reseeding
+      // instead of silently overwriting someone's data file.
+      backupCorruptFile();
     } catch (err) {
-      // Preserve the corrupt file for forensics instead of silently reseeding over it.
-      try {
-        const backup = `${DATA_FILE}.corrupt-${Date.now()}`;
-        renameSync(DATA_FILE, backup);
-        console.error(`[rhestra:store] corrupt state file backed up to ${backup}: ${String(err).slice(0, 200)}`);
-      } catch {
-        console.error("[rhestra:store] corrupt state file could not be backed up; reseeding");
-      }
+      backupCorruptFile(err);
       // fall through to reseed
     }
   }
@@ -117,7 +126,11 @@ export function persist(): void {
   if (writeTimer) return;
   writeTimer = setTimeout(() => {
     writeTimer = null;
-    persistNow();
+    try {
+      persistNow();
+    } catch (err) {
+      console.error(`[rhestra:store] persist failed: ${String(err).slice(0, 200)}`);
+    }
   }, 120);
 }
 
@@ -133,7 +146,7 @@ export function pushEvent(
   ev: Omit<SeedState["events"][number], "id"> & { id?: string }
 ): void {
   const s = getState();
-  const id = ev.id ?? `PE-${Date.now().toString(36).toUpperCase()}`;
+  const id = ev.id ?? `PE-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   s.events.unshift({ ...ev, id });
   if (s.events.length > 400) s.events.length = 400;
   persist();

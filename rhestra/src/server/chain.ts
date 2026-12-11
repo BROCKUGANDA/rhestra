@@ -11,7 +11,8 @@ import type { ChainState, ChainTxRef } from "@/lib/protocol/types";
  */
 const SLOT_MS = 1000;
 const BLOCK_SLOTS = 20;
-const EPOCH_SLOTS = 600;
+/** Cardano epoch length: 432000 slots (5 days at 1s slots on preprod). */
+const EPOCH_SLOTS = 432_000;
 
 export interface LiveTip {
   slot: number;

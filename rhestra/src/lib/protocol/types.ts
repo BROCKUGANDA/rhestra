@@ -315,6 +315,10 @@ export interface Commitment {
   version: number;
   /** Settlement execution nonce; guards double settlement. */
   settlementNonce?: string;
+  /** Late-settlement penalty authorized by an arbitrator (bps of the
+   *  repayment input), carried into the waterfall at execution. Set only
+   *  via AuthorizeLateSettlement; 0/absent on the normal paths. */
+  latePenaltyBps?: number;
 }
 
 /* ------------------------------------------------------------------ */

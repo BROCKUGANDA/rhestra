@@ -14,7 +14,13 @@ let locked = false;
 
 export function acquireLock(): Promise<Release> {
   return new Promise((resolve) => {
+    let released = false;
     const release: Release = () => {
+      // A second release() must be a no-op: shifting the queue again
+      // would hand the lock to the next waiter while the current holder
+      // still believes it owns the critical section.
+      if (released) return;
+      released = true;
       const next = queue.shift();
       if (next) next();
       else locked = false;

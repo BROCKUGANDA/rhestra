@@ -5,6 +5,7 @@ import { ModuleFrame } from "@/components/ModuleFrame";
 import { CommitmentDetailDrawer } from "@/components/CommitmentDetail";
 import {
   Badge,
+  Button,
   DataTable,
   Panel,
   PageHeader,
@@ -17,8 +18,11 @@ import { Trendline } from "@/components/charts/instruments";
 import { ProtocolGlyph } from "@/components/glyphs/ProtocolGlyph";
 import { formatAsset, formatDate, daysBetween, STATUS_META } from "@/lib/protocol/format";
 import type { Commitment, Organization } from "@/lib/protocol/types";
+import { useAppState } from "@/lib/client/store";
+import { buildTreasuryCsv, downloadTextFile, hasTreasuryRows, treasuryExportFileName } from "@/lib/client/export";
 
 export function TreasuryView() {
+  const { pushToast } = useAppState();
   const [orgId, setOrgId] = useState("org_solara");
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -28,6 +32,23 @@ export function TreasuryView() {
         const org: Organization =
           s.organizations.find((o) => o.id === orgId) ?? s.organizations[0];
         const mine = s.commitments.filter((c) => c.orgId === org.id);
+
+        const exportTreasuryCsv = () => {
+          if (!hasTreasuryRows(mine)) {
+            pushToast({ title: "Nothing to export", detail: "This organization has no commitments yet.", tone: "attention" });
+            return;
+          }
+          const ok = downloadTextFile(
+            treasuryExportFileName(org.id),
+            buildTreasuryCsv({ org, commitments: mine, reservations: s.reservations }),
+            "text/csv"
+          );
+          pushToast(
+            ok
+              ? { title: "Treasury CSV downloaded", detail: `${org.name}: commitments and linked reservations in base units.`, tone: "success" }
+              : { title: "Download unavailable", detail: "Your browser blocked the file download.", tone: "error" }
+          );
+        };
 
         const obligations = mine
           .filter((c) => !["draft"].includes(c.status))
@@ -68,14 +89,27 @@ export function TreasuryView() {
               title="Organizational capital and scheduled obligations"
               lede="One view of the organization's commitments: what is locked as collateral, what matures this month, and whether the treasury comfortably covers the settlement calendar."
               actions={
-                <div className="w-60">
-                  <Select value={orgId} onChange={(e) => setOrgId(e.target.value)}>
-                    {s.organizations.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.name}
-                      </option>
-                    ))}
-                  </Select>
+                <div className="flex items-end gap-2">
+                  <div className="w-60">
+                    <label htmlFor="treasury-org" className="sr-only">
+                      Organization workspace
+                    </label>
+                    <Select id="treasury-org" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+                      {s.organizations.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    onClick={exportTreasuryCsv}
+                    disabled={!hasTreasuryRows(mine)}
+                    title={hasTreasuryRows(mine) ? "Download commitments and reservations as CSV" : "No commitments for this organization yet"}
+                  >
+                    Export CSV
+                  </Button>
                 </div>
               }
             />

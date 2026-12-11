@@ -500,7 +500,9 @@ export class CommitmentContract {
     return this.builder.build(parts, { payer: this.payer(opts) as TxWallet });
   };
 
-  /** Published|PartiallyFunded -> Expired: full per-reservation refunds. */
+  /** Published|PartiallyFunded -> Expired: full per-reservation refunds,
+   *  plus the locked collateral back to the originator (the validator
+   *  asserts that output since the 2026-12-11 audit fix). */
   expireUnfunded = async (
     resolved: ResolvedCommitment,
     opts?: BuildOpts,
@@ -512,6 +514,10 @@ export class CommitmentContract {
     ];
     for (const r of d.reservations)
       parts.push(this.payoutOutput({ toPkh: r.providerPkh, amount: r.amount }, d.assetPolicy, d.assetName));
+    if (d.collateralAmount > 0n && !d.collateralReleased)
+      parts.push(
+        this.payoutOutput({ toPkh: d.originatorPkh, amount: d.collateralAmount }, d.collateralPolicy, d.collateralName),
+      );
     parts.push(validity({ invalidBefore: Math.min(d.closesSlot, d.maturitySlot) }));
     return this.builder.build(parts, { payer: this.payer(opts) as TxWallet });
   };

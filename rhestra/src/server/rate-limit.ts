@@ -45,6 +45,7 @@ export function rateLimit(
       const k = it.next().value;
       if (k === undefined) break;
       buckets.delete(k);
+      lastLoggedAt.delete(k);
     }
   }
   return { ok: true, remaining: opts.limit - arr.length, retryAfterSeconds: 0 };
@@ -52,6 +53,13 @@ export function rateLimit(
 
 export function clientIp(req: Request): string {
   const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
+  if (fwd) {
+    // Proxy chains (Cloudflare -> nginx -> Caddy) APPEND the address each
+    // hop actually observed. The first entry is whatever the client sent
+    // and is freely spoofable to rotate rate-limit buckets; the last entry
+    // is the one appended by the nearest trusted proxy.
+    const parts = fwd.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
   return req.headers.get("x-real-ip") ?? "local";
 }

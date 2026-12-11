@@ -41,9 +41,12 @@ const createSchema = z.object({
   asset: z.enum(["ada", "tusdm"]),
   targetAmount: z.number().int().min(10_000_000).max(100_000_000_000_000),
   riskCategory: z.enum(["minimal", "low", "moderate", "elevated"]).optional(),
-  maturityAt: z.number().int().optional(),
+  maturityAt: z.number().int().min(0).max(4_102_444_800_000).optional(),
   fundingWindow: z
-    .object({ opensAt: z.number().int(), closesAt: z.number().int() })
+    .object({
+      opensAt: z.number().int().min(0).max(4_102_444_800_000),
+      closesAt: z.number().int().min(0).max(4_102_444_800_000),
+    })
     .refine((w) => w.closesAt > w.opensAt, { message: "Funding window closes before it opens." })
     .optional(),
   beneficiary: z
@@ -64,14 +67,7 @@ const createSchema = z.object({
 
 /** Create a draft commitment (Journey A, steps 1-9 output). Org-scoped. */
 export async function POST(req: NextRequest) {
-  const digest = idempotencyKeyOf(req, null);
-  const cached = findIdempotent(digest);
-  if (cached) {
-    return new NextResponse(cached.body, {
-      status: cached.status,
-      headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
-    });
-  }
+  const rawBody = await req.json().catch(() => null);
   const session = readSessionFromRequest(req);
   try {
     requireCapability(session, "create_commitment");
@@ -80,7 +76,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "forbidden_role", message: msg }, { status: 403 });
   }
 
-  const parsed = createSchema.safeParse(await req.json().catch(() => null));
+  const parsed = createSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "invalid_body", message: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") },
@@ -88,6 +84,16 @@ export async function POST(req: NextRequest) {
     );
   }
   const body = parsed.data;
+  // Digest covers the actual body (previously null, so distinct creates
+  // sharing a key collided) and replay is served only after authz above.
+  const digest = idempotencyKeyOf(req, rawBody);
+  const cached = findIdempotent(digest);
+  if (cached) {
+    return new NextResponse(cached.body, {
+      status: cached.status,
+      headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
+    });
+  }
 
   // Members always publish inside their own organization workspace;
   // governance may choose the workspace explicitly.

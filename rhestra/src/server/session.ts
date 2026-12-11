@@ -65,7 +65,8 @@ export function verifySessionToken(token: string | undefined | null): SessionPay
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionPayload;
     if (!payload || typeof payload.exp !== "number") return null;
-    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (typeof payload.iat !== "number" || payload.iat > payload.exp) return null;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
     if (!["visitor", "member", "oracle", "arbitrator", "governance"].includes(payload.role)) return null;
     return payload;
   } catch {

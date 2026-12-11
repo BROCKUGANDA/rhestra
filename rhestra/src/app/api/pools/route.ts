@@ -23,13 +23,6 @@ const poolSchema = z.object({
 export async function POST(req: NextRequest) {
   const rawBody = await req.json().catch(() => null);
   const digest = idempotencyKeyOf(req, rawBody);
-  const cached = findIdempotent(digest);
-  if (cached) {
-    return new NextResponse(cached.body, {
-      status: cached.status,
-      headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
-    });
-  }
   const parsed = poolSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json(
@@ -41,6 +34,13 @@ export async function POST(req: NextRequest) {
   try {
     const session = readSessionFromRequest(req);
     requireCapability(session, body.action === "deposit" ? "pool_deposit" : "pool_withdraw");
+    const cached = findIdempotent(digest);
+    if (cached) {
+      return new NextResponse(cached.body, {
+        status: cached.status,
+        headers: { "Content-Type": "application/json", "Idempotent-Replay": "true" },
+      });
+    }
     const result = await withProtocolLock(() =>
       body.action === "deposit"
         ? depositToPool(
@@ -61,6 +61,6 @@ export async function POST(req: NextRequest) {
       rememberIdempotent(digest, status, JSON.stringify({ error: e.code, message: e.message }));
       return res;
     }
-    throw e;
+    return NextResponse.json({ error: "internal", message: "The pool engine failed to process this request." }, { status: 500 });
   }
 }

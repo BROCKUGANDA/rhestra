@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getState } from "@/server/store";
 
 export const dynamic = "force-dynamic";
@@ -17,11 +18,19 @@ export async function GET() {
   );
   return NextResponse.json({ registry, serverTime: Date.now() });
 }
+/** Verify a SHA-256 hash against the on-chain registry. */
+const verifySchema = z.object({ sha256: z.string().max(256) });
 
 /** Verify a SHA-256 hash against the on-chain registry. */
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const hash = String(body.sha256 ?? "").trim().toLowerCase();
+  const parsed = verifySchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "invalid_body", message: "Send { sha256: string }." },
+      { status: 400 }
+    );
+  }
+  const hash = parsed.data.sha256.trim().toLowerCase();
   const s = getState();
   if (!/^[a-f0-9]{64}$/.test(hash)) {
     return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getChain, getState, pushEvent } from "@/server/store";
+import { z } from "zod";
+import { getState, pushEvent } from "@/server/store";
 import { createHmac } from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,11 @@ export const dynamic = "force-dynamic";
  * GET returns the delivery history and subscription configuration shape.
  */
 
-const WEBHOOK_SECRET = "rhestra_demo_webhook_secret_do_not_use_in_production";
+// Demo signing secret for the simulated delivery path. Override with
+// RHESTRA_WEBHOOK_SECRET in any non-local environment.
+const WEBHOOK_SECRET = process.env.RHESTRA_WEBHOOK_SECRET ?? "rhestra_demo_webhook_secret_do_not_use_in_production";
+
+const bodySchema = z.object({ eventId: z.string().min(1).max(64).optional() });
 
 export async function GET() {
   const s = getState();
@@ -27,9 +32,12 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  const parsed = bodySchema.safeParse(await req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid_body", message: "Send { eventId? } with a bounded string id." }, { status: 400 });
+  }
   const s = getState();
-  const eventId = String(body.eventId ?? s.events[0]?.id ?? "");
+  const eventId = parsed.data.eventId ?? s.events[0]?.id ?? "";
   const event = s.events.find((e) => e.id === eventId);
   if (!event) {
     return NextResponse.json({ error: "not_found", message: "Event not found." }, { status: 404 });

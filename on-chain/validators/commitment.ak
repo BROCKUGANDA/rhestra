@@ -171,23 +171,6 @@ fn take_payout(
   }
 }
 
-/// Every line is paid by a DISTINCT output (no double-counting one
-/// output for two lines to the same payee).
-fn paid_lines(
-  outputs: List<Output>,
-  lines: List<Line>,
-  policy: ByteArray,
-  name: ByteArray,
-) -> Bool {
-  when lines is {
-    [] -> True
-    [line, ..rest] ->
-      when take_payout(outputs, line.to_pkh, policy, name, line.amount) is {
-        Some(remaining) -> paid_lines(remaining, rest, policy, name)
-        None -> False
-      }
-  }
-}
 
 
 validator commitment(system_start_ms: Int, slot_length_ms: Int) {
@@ -217,6 +200,12 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           signed(tx, datum.originator_pkh),
           datum.status == Draft,
           datum.target_amount > 0,
+          // A draft must be unfunded: no prior reservations or returns
+          // may be smuggled into the datum providers fund against.
+          datum.funded_amount == 0,
+          datum.returned_amount == 0,
+          datum.reservations == [],
+          datum.collateral_required_bps >= 0,
           // collateral locked + coverage (integer cross-multiplication
           // replacing TS float `(posted/target)*10_000 >= required_bps`)
           datum.collateral_amount > 0,
@@ -263,7 +252,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           at_or_after(tx, system_start_ms, slot_length_ms, datum.opens_slot),
           at_or_before(tx, system_start_ms, slot_length_ms, datum.closes_slot),
           amount > 0,
-          yield_bps >= 0,
+          yield_bps >= 0 && yield_bps <= 50_000,
           funded_after < datum.target_amount,
           // exact asset conservation into the continuing UTxO
           asset_qty(cont, datum.asset_policy, datum.asset_name)
@@ -292,7 +281,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           at_or_after(tx, system_start_ms, slot_length_ms, datum.opens_slot),
           at_or_before(tx, system_start_ms, slot_length_ms, datum.closes_slot),
           amount > 0,
-          yield_bps >= 0,
+          yield_bps >= 0 && yield_bps <= 50_000,
           funded_after == datum.target_amount,
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty + amount,
@@ -445,13 +434,58 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
         }
       }
 
-      // published|partially -> expired (TS ExpireUnfunded; permissionless)
+      // published|partially -> expired (TS ExpireUnfunded; permissionless).
+      // Refunds consume outputs sequentially, then the collateral (still
+      // locked in this UTxO) must return to the originator in its own
+      // asset from the remaining pool — otherwise any submitter could
+      // pocket the collateral as an unrestricted extra output, since this
+      // redeemer is permissionless.
       ExpireUnfunded -> {
         let refund_lines_list =
           list.map(
             datum.reservations,
             fn(r) { Line { to_pkh: r.provider_pkh, amount: r.amount } },
           )
+        let after_refunds =
+          list.foldl(
+            refund_lines_list,
+            Some(tx.outputs),
+            fn(line, acc) {
+              when acc is {
+                Some(pool) ->
+                  take_payout(
+                    pool,
+                    line.to_pkh,
+                    datum.asset_policy,
+                    datum.asset_name,
+                    line.amount,
+                  )
+                None -> None
+              }
+            },
+          )
+        let collateral_back =
+          if datum.collateral_amount > 0 && !datum.collateral_released {
+            when after_refunds is {
+              Some(pool) ->
+                when take_payout(
+                  pool,
+                  datum.originator_pkh,
+                  datum.collateral_policy,
+                  datum.collateral_name,
+                  datum.collateral_amount,
+                ) is {
+                  Some(_) -> True
+                  None -> False
+                }
+              None -> False
+            }
+          } else {
+            when after_refunds is {
+              Some(_) -> True
+              None -> False
+            }
+          }
         and {
           datum.status == Published || datum.status == PartiallyFunded,
           // TS: either closes_slot or maturity_slot reached (OR rule)
@@ -462,12 +496,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
               slot_length_ms,
               datum.maturity_slot,
             ),
-          paid_lines(
-            tx.outputs,
-            refund_lines_list,
-            datum.asset_policy,
-            datum.asset_name,
-          ),
+          collateral_back,
           no_continuing(tx, ref),
         }
       }
@@ -1011,11 +1040,109 @@ test expire_unfunded_ok() {
   let tx =
     mk_tx(
       in_utxo(d, 500_000_000),
-      [pay_out(prov1_pkh, 300_000_000)],
+      [pay_out(prov1_pkh, 300_000_000), pay_out(orig_pkh, 200_000_000)],
       [],
       vr_at(200),
     )
   spend(d, ExpireUnfunded, tx)
+}
+
+// Audit 2026-12-11: ExpireUnfunded must return the collateral (200 ADA in
+// the mock UTxO) to the originator. Before the fix the validator only
+// asserted the provider refunds, so any submitter could pocket the
+// collateral as an unrestricted extra output.
+test fail_expire_unfunded_collateral_pocketed() fail {
+  let d =
+    CommitmentDatum {
+      ..base_datum(PartiallyFunded),
+      funded_amount: 300_000_000,
+      version: 2,
+      reservations: [res1()],
+    }
+  let tx =
+    mk_tx(
+      in_utxo(d, 500_000_000),
+      [pay_out(prov1_pkh, 300_000_000), pay_out(bene_pkh, 200_000_000)],
+      [],
+      vr_at(200),
+    )
+  spend(d, ExpireUnfunded, tx)
+}
+
+// Audit 2026-12-11: a draft datum claiming prior funding/reservations
+// must not publish — providers fund against the datum, and a fabricated
+// funded_amount/reservation list would corrupt the derived settlement.
+test fail_publish_with_prefunded_datum() fail {
+  let d =
+    CommitmentDatum {
+      ..base_datum(Draft),
+      funded_amount: 300_000_000,
+      returned_amount: 5,
+      reservations: [res1()],
+    }
+  let expected =
+    CommitmentDatum { ..d, status: Published, version: 1 }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 200_000_000)],
+      [orig_pkh],
+      vr_before(100),
+    )
+  spend(d, PublishCommitment, tx)
+}
+
+test fail_publish_negative_collateral_ratio() fail {
+  let d =
+    CommitmentDatum { ..base_datum(Draft), collateral_required_bps: -1 }
+  let expected =
+    CommitmentDatum { ..d, status: Published, version: 1 }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 200_000_000)],
+      [orig_pkh],
+      vr_before(100),
+    )
+  spend(d, PublishCommitment, tx)
+}
+
+// Audit 2026-12-11: TS caps reservation yieldBps at 50_000 (fund schema +
+// creation fees); the redeemer value must be bounded on-chain too.
+test fail_fund_yield_bps_above_cap() fail {
+  let d = CommitmentDatum { ..base_datum(Published), version: 1 }
+  let expected =
+    CommitmentDatum {
+      ..d,
+      status: PartiallyFunded,
+      funded_amount: 300_000_000,
+      version: 2,
+      reservations: [
+        ReservationInfo {
+          provider_pkh: prov1_pkh,
+          amount: 300_000_000,
+          yield_bps: 999_999,
+          pool_id: "",
+        },
+      ],
+    }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 500_000_000)],
+      [prov1_pkh],
+      vr_between(100, 200),
+    )
+  spend(
+    d,
+    FundCommitment {
+      provider_pkh: prov1_pkh,
+      amount: 300_000_000,
+      yield_bps: 999_999,
+      pool_id: "",
+    },
+    tx,
+  )
 }
 
 test maturity_default_dispute_recovery_refund_ok() {

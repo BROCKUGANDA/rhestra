@@ -50,6 +50,20 @@ export interface ActionResult {
   message: string;
 }
 
+/** Money inputs must be positive safe integers: NaN/fractional amounts
+ *  would otherwise slip past `<= 0` comparisons (NaN) and poison balances. */
+function requirePositiveAmount(amount: number, label: string): void {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ProtocolError(`${label} must be a positive integer amount`, "guard_failed");
+  }
+}
+
+function requireBps(value: number, label: string, max: number): void {
+  if (!Number.isSafeInteger(value) || value < 0 || value > max) {
+    throw new ProtocolError(`${label} must be an integer between 0 and ${max} bps`, "guard_failed");
+  }
+}
+
 function findCommitment(id: string): Commitment {
   const c = getState().commitments.find((x) => x.id === id);
   if (!c) throw new ProtocolError(`Commitment ${id} not found`, "not_found");
@@ -199,12 +213,14 @@ export function fundCommitment(
     throw new ProtocolError("Funding window is closed", "guard_failed");
   }
   const remaining = c.targetAmount - c.fundedAmount;
-  if (amount <= 0 || amount > remaining) {
+  requirePositiveAmount(amount, "Allocation");
+  if (amount > remaining) {
     throw new ProtocolError(
       `Allocation must be between 1 and the remaining ${remaining} base units`,
       "guard_failed"
     );
   }
+  if (yieldBps !== undefined) requireBps(yieldBps, "yieldBps", 50_000);
 
   const reservation: Reservation = {
     id: `RS-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
@@ -258,6 +274,7 @@ export function fundCommitment(
       );
     }
     pool.reserved += amount;
+    pool.deployed += amount;
   }
 
   s.reservations.push(reservation);
@@ -304,12 +321,17 @@ export function prepareSettlement(id: string, repaymentInput: number): ActionRes
       "guard_failed"
     );
   }
-  if (Date.now() > c.maturityAt && c.status !== "funded") {
+  // Validity interval: the funded -> settling transition above guarantees
+  // status === "funded", so a maturity that has already passed must go
+  // through MaturityDefault + arbitrator-authorized late settlement
+  // (with penalty) instead of the normal path.
+  if (Date.now() > c.maturityAt) {
     throw new ProtocolError("Validity interval violated", "guard_failed");
   }
-  if (repaymentInput <= 0) {
+  if (!Number.isSafeInteger(repaymentInput) || repaymentInput <= 0) {
     throw new ProtocolError("Repayment input must be positive", "guard_failed");
   }
+  c.latePenaltyBps = 0;
 
   const wf = previewWaterfall(id, repaymentInput);
   c.settlementNonce = `${c.id}:${c.version}:${Date.now()}`;
@@ -351,7 +373,12 @@ export function executeSettlement(id: string): ActionResult {
   const principal = rs.filter((r) => r.status === "active").reduce((x, r) => x + r.amount, 0);
   const yieldDue = rs
     .filter((r) => r.status === "active")
-    .reduce((x, r) => x + Math.floor((r.amount * r.yieldBps) / 10_000), 0);
+    .reduce((x, r) => {
+      if (!Number.isSafeInteger(r.amount) || !Number.isSafeInteger(r.yieldBps)) {
+        throw new ProtocolError(`Reservation ${r.id} has a non-integer amount or yield`, "guard_failed");
+      }
+      return x + Number((BigInt(r.amount) * BigInt(r.yieldBps)) / 10_000n);
+    }, 0);
   const repaymentInput = principal + yieldDue;
 
   const wf = computeWaterfall({
@@ -359,6 +386,7 @@ export function executeSettlement(id: string): ActionResult {
     reservations: rs,
     params: s.params,
     repaymentInput,
+    penaltyBps: c.latePenaltyBps ?? 0,
     collateralRelease: !c.collateral.releasedAt,
   });
 
@@ -429,7 +457,11 @@ export function expireCommitment(id: string): ActionResult {
       r.yieldedAmount = 0;
       if (r.poolId) {
         const pool = s.pools.find((p) => p.id === r.poolId);
-        if (pool) pool.reserved = Math.max(0, pool.reserved - r.amount);
+        if (pool) {
+          pool.reserved = Math.max(0, pool.reserved - r.amount);
+          pool.deployed = Math.max(0, pool.deployed - r.amount);
+          pool.returned += r.amount;
+        }
       }
     }
     c.returnedAmount = total;
@@ -496,6 +528,7 @@ export function raiseDispute(id: string, note: string): ActionResult {
 export function resolveToFulfillment(id: string): ActionResult {
   const c = findCommitment(id);
   assertTransition(c, "settling", "arbitrator");
+  c.latePenaltyBps = 0;
   c.settlementNonce = `${c.id}:${c.version}:${Date.now()}`;
   recordTx(c, "settle_prepare", "resolve");
   c.status = "settling";
@@ -504,10 +537,15 @@ export function resolveToFulfillment(id: string): ActionResult {
   return prepareExecution(id);
 }
 
-export function authorizeLateSettlement(id: string): ActionResult {
+export function authorizeLateSettlement(id: string, penaltyBps = 0): ActionResult {
   const c = findCommitment(id);
   assertTransition(c, "settling", "arbitrator");
+  requireBps(penaltyBps, "penaltyBps", 10_000);
+  if (getState().params.settlementFeeBps + penaltyBps > 10_000) {
+    throw new ProtocolError("settlementFeeBps + penaltyBps exceeds 10000 bps (100%)", "guard_failed");
+  }
   c.settlementNonce = `${c.id}:${c.version}:${Date.now()}`;
+  c.latePenaltyBps = penaltyBps;
   recordTx(c, "settle_prepare", "late_settlement");
   c.status = "settling";
   event("settlement.late_authorized", `${c.id} late settlement authorized with penalty.`, "attention", c.id, "arbitrator");
@@ -605,11 +643,17 @@ export function publishEvidence(
   sha256Hex: string
 ): ActionResult {
   const c = findCommitment(id);
+  if (!/^[a-fA-F0-9]{64}$/.test(sha256Hex)) {
+    throw new ProtocolError("Evidence hash must be a 64-character SHA-256 hex digest", "guard_failed");
+  }
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) {
+    throw new ProtocolError("Evidence sizeBytes must be a non-negative integer", "guard_failed");
+  }
   const ref = getChain().txRef("publish", `${c.id}:evidence:${c.version}`);
   c.evidence.push({
     id: `EV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
     label,
-    sha256: sha256Hex,
+    sha256: sha256Hex.toLowerCase(),
     sizeBytes,
     contentType,
     disclosedTo,
@@ -664,7 +708,7 @@ export function depositToPool(
   const s = getState();
   const pool = s.pools.find((p) => p.id === poolId);
   if (!pool) throw new ProtocolError("Pool not found", "not_found");
-  if (amount <= 0) throw new ProtocolError("Deposit must be positive", "guard_failed");
+  requirePositiveAmount(amount, "Deposit");
   pool.deposited += amount;
   const pos = pool.positions.find((x) => x.providerId === providerId);
   if (pos) pos.deposited += amount;
@@ -682,6 +726,7 @@ export function withdrawFromPool(
   const s = getState();
   const pool = s.pools.find((p) => p.id === poolId);
   if (!pool) throw new ProtocolError("Pool not found", "not_found");
+  requirePositiveAmount(amount, "Withdrawal");
   const pos = pool.positions.find((x) => x.providerId === providerId);
   if (!pos) throw new ProtocolError("No position for provider", "not_found");
   const idle = pos.deposited - pos.withdrawn;
@@ -696,7 +741,9 @@ export function withdrawFromPool(
       "insufficient_funds"
     );
   }
-  pos.deposited -= amount;
+  // deposited/withdrawn are gross lifetime totals (idle = deposited -
+  // withdrawn); debiting deposited here as well would charge the
+  // withdrawal twice. pool.deposited is the net current balance.
   pos.withdrawn += amount;
   pool.deposited -= amount;
   event("pool.withdrawal", `${pos.providerLabel} withdrew from ${pool.name}.`, "info");

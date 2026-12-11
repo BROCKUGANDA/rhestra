@@ -48,7 +48,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "invalid_signature", message: verdict.reason }, { status: 401 });
   }
 
-  const parsed = eventSchema.safeParse(JSON.parse(raw));
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ error: "bad_payload", message: "Unrecognized event payload." }, { status: 400 });
+  }
+  const parsed = eventSchema.safeParse(rawJson);
   if (!parsed.success) {
     return NextResponse.json({ error: "bad_payload", message: "Unrecognized event payload." }, { status: 400 });
   }

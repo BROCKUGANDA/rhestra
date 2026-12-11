@@ -1,21 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { allReports, scenarioAnalyst } from "@/server/intelligence";
 import { previewWaterfall } from "@/server/engine";
 import { getState } from "@/server/store";
 
 export const dynamic = "force-dynamic";
 
+const scenarioSchema = z.object({
+  action: z.literal("scenario"),
+  commitmentId: z.string().regex(/^CM-[A-Z0-9]{4,10}$/),
+  repaymentFraction: z.number().min(0).max(120).optional(),
+  maturityShiftDays: z.number().int().min(-3650).max(3650).optional(),
+});
+
 export async function GET(req: NextRequest) {
-  const orgId = req.nextUrl.searchParams.get("orgId") ?? undefined;
-  return NextResponse.json({ reports: allReports(orgId) });
+  const orgIdParam = req.nextUrl.searchParams.get("orgId");
+  if (orgIdParam !== null && !/^org_[a-z0-9]+$/.test(orgIdParam)) {
+    return NextResponse.json({ error: "invalid_org", message: "Malformed orgId." }, { status: 400 });
+  }
+  return NextResponse.json({ reports: allReports(orgIdParam ?? undefined) });
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  if (body.action === "scenario") {
-    const fraction = Math.min(120, Math.max(0, Number(body.repaymentFraction ?? 100)));
-    const shift = Math.round(Number(body.maturityShiftDays ?? 0));
-    const commitmentId = String(body.commitmentId);
+  const parsed = scenarioSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "invalid_body", message: "Send { action: \"scenario\", commitmentId, repaymentFraction?, maturityShiftDays? }." },
+      { status: 400 }
+    );
+  }
+  const { commitmentId } = parsed.data;
+  const fraction = parsed.data.repaymentFraction ?? 100;
+  const shift = parsed.data.maturityShiftDays ?? 0;
+  {
     const report = scenarioAnalyst(commitmentId, fraction, shift);
     // Include the exact waterfall lines so the console can render them.
     let waterfall = null;
@@ -37,6 +54,5 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ report, waterfall });
   }
-  return NextResponse.json({ error: "unknown_action", message: "Use action=scenario." }, { status: 400 });
 }
 

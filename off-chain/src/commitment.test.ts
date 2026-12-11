@@ -364,6 +364,7 @@ describe("Commitment builders (offline mock provider)", () => {
     const built = await contract.expireUnfunded(resolved, { payer: payerData() });
     const outs = parsedOutputs(built.tx);
     expect(lovelaceTo(outs, PROV1)).toBe(300_000_000n);
+    expect(lovelaceTo(outs, ORIG)).toBe(COLLATERAL);
     expect(outs.filter((o) => o.address === contract.scriptAddress)).toHaveLength(0);
   });
 
