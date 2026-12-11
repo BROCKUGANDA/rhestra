@@ -1,0 +1,73 @@
+# Rhestra isolated Compose project for the VPS (deployed at /mnt/data/rhestra).
+#
+# Layout on the VPS:
+#   /mnt/data/rhestra/
+#     compose.yml      (this file)
+#     Dockerfile       (canonical multi-stage image; see note below)
+#     Caddyfile        (edge site block)
+#     .env             (chmod 600, generated on-VPS; NEVER committed)
+#     app/             (clean copy of rhestra/, sans node_modules/.next/.data/.env*,
+#                       built in-place on /mnt/data — see docs/DOMAIN-DEPLOYMENT.md)
+#     data/            (bind-mounted to /app/.data — JSON state persistence)
+#
+# Why bind-mount instead of `build:`: the VPS root filesystem (Docker root
+# /var/lib/docker) had only ~1.5GB free at deploy time, so an image build
+# there risked ENOSPC for co-hosted services. The app is therefore built
+# inside a stock node:22-alpine container (already cached on the host) with
+# its artifacts on /mnt/data (1.6TB free), and run from that bind mount.
+# When root-disk pressure is relieved, switch `app` to the Dockerfile image
+# (`build: {context: ./app, dockerfile: ../Dockerfile}`) — no other change.
+#
+# The app port binds loopback only; the per-project Caddy `edge` service is the
+# only public path, reached via the shared nginx edge router maps
+# (127.0.0.1:8099 http / 127.0.0.1:8499 https — see docs/DOMAIN-DEPLOYMENT.md).
+
+services:
+  app:
+    image: node:22-alpine
+    restart: unless-stopped
+    user: "node"
+    working_dir: /app
+    command: ["npx", "next", "start", "-H", "0.0.0.0", "-p", "3000"]
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      RHESTRA_CHAIN_MODE: preprod
+      NEXT_PUBLIC_SITE_URL: https://rhestra.aiazimara.com
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:3103:3000"
+    volumes:
+      - ./app:/app
+      - ./data:/app/.data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    # Host network, like tracewarden-edge: Caddy binds 127.0.0.1:8099/8499
+    # directly (see Caddyfile default_bind). A bridge + published-port setup
+    # failed here: Caddy's explicit-:8499 listener bound IPv6-only, so
+    # docker-proxy IPv4 forwards were reset (Cloudflare 525). The app is
+    # reached at 127.0.0.1:3103 (its published loopback port) instead of
+    # the compose DNS name, which host networking cannot resolve.
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Shared Cloudflare Origin CA wildcard cert for *.aiazimara.com
+      # (same files the tracewarden edge container mounts; read-only, names only).
+      - /etc/caddy/certs:/etc/caddy/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

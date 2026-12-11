@@ -140,3 +140,47 @@ in-memory rate limiter resets on restart). Server left stopped.
   invariants, yield cap, 4 new tests; `blueprint/plutus.json` regenerated
 - `off-chain/src/commitment.ts` + `commitment.test.ts` — builder returns
   collateral on expire; `off-chain/src/blueprint.generated.ts` rebundled
+
+## Addendum (2026-12-11, residual-risk pass)
+
+Remaining risks #1 and #2 above are now closed:
+
+- **Demo session gate (#1).** `POST /api/session` is disabled by default
+  (404 `{error:"not_found", message:"Demo session issuance is disabled."}` —
+  the endpoint is not advertised). It mints only when the *server* process
+  was booted with `RHESTRA_DEMO_SESSIONS=enabled`, and under
+  `NODE_ENV=production` additionally requires
+  `RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true` (`config.demoSessionsEnabled` in
+  `rhestra/src/server/config.ts`, read live). GET (own/visitor session) and
+  DELETE stay ungated. The verify suites (`scripts/verify_*.mjs`, root
+  `justfile` `verify` recipe) document that the env must be set on the
+  server process; the gate was not weakened for them. Tests:
+  `rhestra/tests/demo-session.test.ts` (6 tests: unset → 404, non-`enabled`
+  values → 404, dev+enabled → 200, prod+enabled without ALLOW_PROD → 404,
+  prod+enabled+ALLOW_PROD → 200, ALLOW_PROD alone → 404). Live spot check:
+  prod build booted without the env → POST 404, GET visitor 200.
+- **Actions route `penaltyBps` (#2, #8 follow-up).**
+  `commitments/[id]/actions` schema now accepts optional
+  `penaltyBps` (int 0..10000, matching engine `requireBps`) and passes it to
+  `authorizeLateSettlement(id, body.penaltyBps ?? 0)`. Tests in
+  `audit.test.ts`: route-level late settlement carries 200 bps into the
+  executed waterfall (penalty line 21_000 on 1_050_000 derived repayment,
+  conservation 0); 10001 / −1 / fractional → 400. (The other half of #2 —
+  org-scoping non-`publish` actions such as `expire` — is unchanged.)
+- **Validator residual risks.** Full internal review in `SECURITY-REVIEW.md`
+  (not an audit). Five further demonstrated defects were fixed test-first
+  (distinct-token collateral not preserved in continuing UTxOs; publish not
+  verifying collateral is actually locked; dispute bond unaccounted on the
+  settle path; smuggled `bond_paid`/`penalty_bps`; smuggled
+  `collateral_released`), each pinned by a new Aiken fail-test that failed
+  pre-fix. `aiken check` → 51 checks, 0 errors. **The blueprint script hash
+  changed again (commitment spend now `694efdf8…`); nothing was redeployed —
+  the live preprod script still lacks this and the earlier fixes until a
+  redeploy with the new blueprint.**
+
+Verification (fresh state, demo env on the server process):
+`npx vitest run` → 76 passed (incl. the 6 gate + 2 penalty tests);
+`npm run build` → pass; `node scripts/verify_production.mjs` →
+ALL PRODUCTION CHECKS PASS; `node scripts/verify_protocol.mjs` →
+Verification complete (exit 0). Server stopped and `rhestra/.data` removed
+afterwards.

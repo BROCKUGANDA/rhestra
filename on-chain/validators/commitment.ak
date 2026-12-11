@@ -144,6 +144,28 @@ fn asset_qty(out: Output, policy: ByteArray, name: ByteArray) -> Int {
   assets.quantity_of(out.value, policy, name)
 }
 
+/// A distinct collateral token locked in the spent UTxO must survive into
+/// the continuing UTxO. (ADA collateral is covered by the lovelace checks,
+/// and collateral equal to the commitment asset by the asset-qty checks;
+/// a third asset was previously unpinned, so e.g. the permissionless
+/// MaturityDefault could drain it to the submitter.)
+fn collateral_preserved(
+  cont: Output,
+  datum: CommitmentDatum,
+  in_out: Output,
+) -> Bool {
+  let is_ada = datum.collateral_policy == "" && datum.collateral_name == ""
+  let same_asset =
+    datum.collateral_policy == datum.asset_policy
+      && datum.collateral_name == datum.asset_name
+  if is_ada || same_asset {
+    True
+  } else {
+    asset_qty(cont, datum.collateral_policy, datum.collateral_name)
+      == asset_qty(in_out, datum.collateral_policy, datum.collateral_name)
+  }
+}
+
 /// Does `outputs` contain a distinct output paying exactly `amount` of
 /// the asset to `pkh` (and >= min lovelace)? Returns outputs with ONLY
 /// the matched output removed (prefix preserved — dropping it would
@@ -206,11 +228,26 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           datum.returned_amount == 0,
           datum.reservations == [],
           datum.collateral_required_bps >= 0,
+          !datum.bond_paid,
+          datum.penalty_bps == 0,
+          datum.collateral_amount == 0 || !datum.collateral_released,
           // collateral locked + coverage (integer cross-multiplication
           // replacing TS float `(posted/target)*10_000 >= required_bps`)
           datum.collateral_amount > 0,
           datum.collateral_amount * 10_000
             >= datum.collateral_required_bps * datum.target_amount,
+          // collateral actually locked in this UTxO (not just claimed
+          // by the datum field providers fund against)
+          if datum.collateral_policy == "" && datum.collateral_name == "" {
+            in_lovelace >= datum.collateral_amount
+          } else {
+            asset_qty(
+              in_out,
+              datum.collateral_policy,
+              datum.collateral_name,
+            )
+              >= datum.collateral_amount
+          },
           // at least one evidence hash (TS: evidence.length >= 1)
           datum.evidence_hash != "",
           // funding window opens strictly in the future
@@ -229,6 +266,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -258,6 +296,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty + amount,
           assets.lovelace_of(cont.value) >= in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -286,6 +325,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty + amount,
           assets.lovelace_of(cont.value) >= in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -308,6 +348,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -391,16 +432,36 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
         // after every line above, so one output cannot satisfy both a
         // payout line and the collateral return (previously an
         // independent pays() search allowed that double-count).
-        let collateral_paid =
+        let after_collateral =
           if datum.collateral_amount > 0 && !datum.collateral_released {
             when after_singles is {
               Some(pool) ->
-                when take_payout(
+                take_payout(
                   pool,
                   datum.originator_pkh,
                   datum.collateral_policy,
                   datum.collateral_name,
                   datum.collateral_amount,
+                )
+              None -> None
+            }
+          } else {
+            after_singles
+          }
+        // Dispute bond (locked by RaiseDispute, still in the UTxO after
+        // ResolveToFulfillment) must return to the arbitrator from the
+        // remaining pool; otherwise the oracle submitting this tx can
+        // pocket it as an unrestricted change output.
+        let bond_back =
+          if datum.bond_paid {
+            when after_collateral is {
+              Some(pool) ->
+                when take_payout(
+                  pool,
+                  datum.arbitrator_pkh,
+                  "",
+                  "",
+                  datum.dispute_bond,
                 ) is {
                   Some(_) -> True
                   None -> False
@@ -408,12 +469,12 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
               None -> False
             }
           } else {
-            True
+            when after_collateral is {
+              Some(_) -> True
+              None -> False
+            }
           }
-        let all_paid = when after_singles is {
-          Some(_) -> collateral_paid
-          None -> False
-        }
+        let all_paid = bond_back
         and {
           signed(tx, datum.oracle_pkh),
           datum.status == Settling,
@@ -516,6 +577,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -535,6 +597,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           datum.dispute_bond > 0,
           // bond paid in lovelace on top of the locked value
           assets.lovelace_of(cont.value) == in_lovelace + datum.dispute_bond,
+          collateral_preserved(cont, datum, in_out),
           // (for ADA the lovelace check above IS the asset check; for a
           // token asset the qty check below applies additionally)
           if datum.asset_policy == "" && datum.asset_name == "" {
@@ -564,6 +627,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -588,6 +652,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -606,6 +671,7 @@ validator commitment(system_start_ms: Int, slot_length_ms: Int) {
           asset_qty(cont, datum.asset_policy, datum.asset_name)
             == in_asset_qty,
           assets.lovelace_of(cont.value) == in_lovelace,
+          collateral_preserved(cont, datum, in_out),
         }
       }
 
@@ -1732,4 +1798,180 @@ test fail_execute_refund_bond_double_count() fail {
       vr_at(330),
     )
   spend(d, ExecuteRefund, tx)
+}
+
+// ---- Residual-risk audit 2026-12-11 (follow-up): distinct-token collateral
+// preservation, locked-collateral check at publish, smuggled payout fields,
+// and dispute-bond accounting on the settle path. Each fail-test below
+// PASSED the validator before its fix (spend succeeded) — i.e. failed as a
+// `fail` test — demonstrating the bug.
+
+const coll_policy = #"c001"
+const coll_name = #"434f4c"
+
+fn token_value(lovelace: Int, policy: ByteArray, name: ByteArray, qty: Int) {
+  assets.from_lovelace(lovelace) |> assets.add(policy, name, qty)
+}
+
+fn in_utxo_token(
+  datum: CommitmentDatum,
+  lovelace: Int,
+  policy: ByteArray,
+  name: ByteArray,
+  qty: Int,
+) -> Input {
+  Input {
+    output_reference: mock_ref(),
+    output: Output {
+      address: script_addr(),
+      value: token_value(lovelace, policy, name, qty),
+      datum: InlineDatum(datum),
+      reference_script: None,
+    },
+  }
+}
+
+fn pay_out_token(
+  pkh: VerificationKeyHash,
+  lovelace: Int,
+  policy: ByteArray,
+  name: ByteArray,
+  qty: Int,
+) -> Output {
+  Output {
+    address: address.from_verification_key(pkh),
+    value: token_value(lovelace, policy, name, qty),
+    datum: NoDatum,
+    reference_script: None,
+  }
+}
+
+// Permissionless MaturityDefault must not drain a distinct collateral
+// token: continuing output drops the token, attacker output takes it.
+test fail_maturity_default_collateral_token_drained() fail {
+  let d =
+    CommitmentDatum {
+      ..funded_datum(),
+      collateral_policy: coll_policy,
+      collateral_name: coll_name,
+      collateral_amount: 200_000_000,
+    }
+  let expected = CommitmentDatum { ..d, status: Expired, version: 4 }
+  let tx =
+    mk_tx(
+      in_utxo_token(d, 1_000_000_000, coll_policy, coll_name, 200_000_000),
+      [
+        cont_out(expected, 1_000_000_000),
+        pay_out_token(oracle_pkh, 1_000_000, coll_policy, coll_name, 200_000_000),
+      ],
+      [],
+      vr_at(300),
+    )
+  spend(d, MaturityDefault, tx)
+}
+
+// Publish must verify the collateral is actually locked in the UTxO, not
+// merely claimed by the datum field providers fund against.
+test fail_publish_collateral_not_locked() fail {
+  let d =
+    CommitmentDatum {
+      ..base_datum(Draft),
+      collateral_policy: coll_policy,
+      collateral_name: coll_name,
+      collateral_amount: 200_000_000,
+    }
+  let expected = CommitmentDatum { ..d, status: Published, version: 1 }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 200_000_000)],
+      [orig_pkh],
+      vr_before(100),
+    )
+  spend(d, PublishCommitment, tx)
+}
+
+// A draft smuggling bond_paid / a nonzero penalty_bps changes later payout
+// behaviour (bond windfall on refund; penalty on the normal settle path).
+// Publish must reject both.
+test fail_publish_with_bond_paid_and_penalty_smuggled() fail {
+  let d =
+    CommitmentDatum {
+      ..base_datum(Draft),
+      bond_paid: True,
+      penalty_bps: 500,
+    }
+  let expected = CommitmentDatum { ..d, status: Published, version: 1 }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 200_000_000)],
+      [orig_pkh],
+      vr_before(100),
+    )
+  spend(d, PublishCommitment, tx)
+}
+
+// After RaiseDispute -> ResolveToFulfillment, the bond lovelace remains in
+// the UTxO. ExecuteSettle must return it to the arbitrator; here the
+// oracle pockets it as an unrestricted change output instead.
+test fail_execute_settle_bond_pocketed() fail {
+  let d = CommitmentDatum { ..settling_datum(), bond_paid: True }
+  let tx =
+    mk_tx(
+      in_utxo(d, 1_250_000_000),
+      [
+        pay_out(treasury_pkh, 10_500_000),
+        pay_out(prov1_pkh, 300_000_000),
+        pay_out(prov2_pkh, 700_000_000),
+        pay_out(prov1_pkh, 11_850_000),
+        pay_out(prov2_pkh, 27_650_000),
+        pay_out(orig_pkh, 200_000_000),
+        pay_out(oracle_pkh, 50_000_000),
+      ],
+      [oracle_pkh],
+      vr_at(250),
+    )
+  spend(d, ExecuteSettle { repayment_input: 1_050_000_000 }, tx)
+}
+
+test execute_settle_bond_returned_ok() {
+  let d = CommitmentDatum { ..settling_datum(), bond_paid: True }
+  let tx =
+    mk_tx(
+      in_utxo(d, 1_250_000_000),
+      [
+        pay_out(treasury_pkh, 10_500_000),
+        pay_out(prov1_pkh, 300_000_000),
+        pay_out(prov2_pkh, 700_000_000),
+        pay_out(prov1_pkh, 11_850_000),
+        pay_out(prov2_pkh, 27_650_000),
+        pay_out(orig_pkh, 200_000_000),
+        pay_out(arb_pkh, 50_000_000),
+      ],
+      [oracle_pkh],
+      vr_at(250),
+    )
+  spend(d, ExecuteSettle { repayment_input: 1_050_000_000 }, tx)
+}
+
+// collateral_released=true in the draft datum would make every terminal
+// branch skip the collateral return while the token stays locked in the
+// UTxO — pocketable by the tx submitter. No redeemer ever sets the flag,
+// so publish must reject it whenever collateral is posted.
+test fail_publish_with_collateral_released_smuggled() fail {
+  let d =
+    CommitmentDatum {
+      ..base_datum(Draft),
+      collateral_released: True,
+    }
+  let expected = CommitmentDatum { ..d, status: Published, version: 1 }
+  let tx =
+    mk_tx(
+      in_utxo(d, 200_000_000),
+      [cont_out(expected, 200_000_000)],
+      [orig_pkh],
+      vr_before(100),
+    )
+  spend(d, PublishCommitment, tx)
 }

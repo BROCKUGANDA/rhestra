@@ -1,35 +1,11 @@
-# Build artifacts
-/target/
-build/
-dist/
-# Generated code (e.g. blueprint bundled into the off-chain library)
-*.generated.ts
-on-chain/plutus.json
-
-# Dependencies
+skills/
 node_modules/
 
-# Environment — no secrets committed, ever (canonical Rhestra policy merged
-# over the scaffold's "root .env is committed" seam: only placeholders in
-# .env.example files ship).
+# Cardano monorepo build artifacts (on-chain/ + off-chain/)
+on-chain/build/
+on-chain/plutus.json
+off-chain/node_modules/
+off-chain/dist/
 .env
 !.env.example
-.env.local
-off-chain/.env
-
-# Rhestra app (rhestra/)
-.next/
-rhestra/.data/
-*.log
-next-env.d.ts
-tsconfig.tsbuildinfo
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
+off-chain/.env.local

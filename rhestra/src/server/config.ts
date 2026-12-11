@@ -66,8 +66,39 @@ export const config = {
     if (this.chainMode === "simulated") return false;
     return Boolean(this.koiosPreprodKey) || this.chainMode === "preprod";
   },
+  /**
+   * Demo session issuance (POST /api/session) gate. Default OFF everywhere:
+   * only the exact value "enabled" turns it on, and under
+   * NODE_ENV=production it additionally requires
+   * RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true. Read live on every access so
+   * tests/operators can toggle it without a code change.
+   */
+  get demoSessionsEnabled(): boolean {
+    if (optional("RHESTRA_DEMO_SESSIONS")?.toLowerCase() !== "enabled") return false;
+    if (process.env.NODE_ENV === "production") {
+      return optional("RHESTRA_DEMO_SESSIONS_ALLOW_PROD")?.toLowerCase() === "true";
+    }
+    return true;
+  },
   /** Public site info used in JSON-LD and legal pages. */
   contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "legal@rhestra.example",
+  /** --- Postgres/Redis migration phase-1 (append-only; see MIGRATION-POSTGRES-REDIS.md) --- */
+  /** Protocol-lock backend: "redis" only when explicitly selected; default "memory". */
+  get lockBackend(): "memory" | "redis" {
+    return optional("RHESTRA_LOCK_BACKEND")?.toLowerCase() === "redis" ? "redis" : "memory";
+  },
+  /** Rate-limit store backend: "redis" only when explicitly selected; default "memory". */
+  get ratelimitBackend(): "memory" | "redis" {
+    return optional("RHESTRA_RATELIMIT_BACKEND")?.toLowerCase() === "redis" ? "redis" : "memory";
+  },
+  /** Redis connection URL (redis://…@127.0.0.1:6379/0). Absent => memory backends. */
+  redisUrl: optional("REDIS_URL"),
+  /** Postgres connection URL. When set, enables the write-only projection writer. */
+  databaseUrl: optional("DATABASE_URL"),
+  /** True when the Postgres projection writer should run after JSON persists. */
+  get projectionEnabled(): boolean {
+    return Boolean(this.databaseUrl);
+  },
   /** Geo metadata (product base: Nairobi, Kenya - Africa-to-global). */
   geo: {
     region: "KE-01",

@@ -1,11 +1,16 @@
-# RHESTRA projection / coordination infrastructure (Phase: infra only).
+# RHESTRA projection / coordination infrastructure (Phase-1 wired).
 #
-# These services are NOT the system of record. The authoritative store
-# remains the JSON state file (.data/rhestra-state.json); Postgres is
-# reserved as the future projection layer (see DATABASE_URL note in
-# rhestra/.env.example) and Redis as future coordination (rate-limit /
-# cache) once projection workers land. Nothing in the app reads either
-# service yet — this file provisions them ahead of that phase.
+# These services are still NOT the system of record: the authoritative
+# store remains the JSON state file (.data/rhestra-state.json) and reads
+# never come from Postgres yet. Phase-1 wiring (MIGRATION-POSTGRES-REDIS.md):
+# - Redis: consumed by the protocol lock (RHESTRA_LOCK_BACKEND=redis) and
+#   the async rate limiter (RHESTRA_RATELIMIT_BACKEND=redis) when REDIS_URL
+#   is set; adapters fail soft to memory on connection errors.
+# - Postgres: consumed as a WRITE-ONLY projection when DATABASE_URL is set
+#   (schema: rhestra/sql/projections.sql).
+# With the env switches unset (safe defaults), the app does not contact
+# either service. NOTE: not yet live-verified — Docker was unavailable on
+# the dev host when phase-1 landed (fake-client tests only).
 #
 # Ports bind to 127.0.0.1 only (internal/local use; never publish publicly).
 # Override credentials via POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB

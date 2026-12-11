@@ -4,6 +4,7 @@ import { buildSeed, type SeedState } from "./seed";
 import { ChainSim } from "./chain";
 import { config } from "./config";
 import { KoiosPreprodReader, shouldUseKoiosPreprod } from "./koios";
+import { projectStateSnapshotFireAndForget } from "./projection";
 import type { ChainState } from "@/lib/protocol/types";
 
 /**
@@ -140,6 +141,10 @@ function persistNow(): void {
   const tmp = `${DATA_FILE}.tmp`;
   writeFileSync(tmp, JSON.stringify(state), "utf8");
   renameSync(tmp, DATA_FILE);
+  // Phase-1 Postgres projection (write-only, fire-and-forget): runs only
+  // when DATABASE_URL is set and can never block/fail the JSON write above.
+  // Version is wall-clock ms so the SQL >= guard stays monotonic across restarts.
+  projectStateSnapshotFireAndForget(state, Date.now());
 }
 
 export function pushEvent(

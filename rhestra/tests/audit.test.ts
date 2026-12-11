@@ -530,4 +530,49 @@ describe("route handlers (direct invocation, isolated store)", () => {
     expect(res.status).toBe(404);
     expect(s.invoices.find((i) => i.id === invoice.id)?.status).toBe("pending");
   });
+
+  it("late settlement via the actions route carries penaltyBps into the executed waterfall", async () => {
+    const now = Date.now();
+    const c = freshCommitment({ status: "funded", maturityAt: now - 1000, fundedAmount: 1_000_000 });
+    addReservation(c.id, 600_000, { yieldBps: 500 });
+    addReservation(c.id, 400_000, { yieldBps: 500 });
+    engine.expireCommitment(c.id); // funded -> expired (MaturityDefault)
+    const url = `http://localhost:3000/api/commitments/${c.id}/actions`;
+    const lateReq = new NextRequest(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: cookieFor("arbitrator") },
+      body: JSON.stringify({ action: "late_settlement", penaltyBps: 200 }),
+    });
+    const late = await actionsRoute.POST(lateReq, { params: Promise.resolve({ id: c.id }) });
+    expect(late.status).toBe(200);
+    expect(store.getState().commitments.find((x) => x.id === c.id)!.latePenaltyBps).toBe(200);
+
+    const execReq = new NextRequest(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: cookieFor("oracle") },
+      body: JSON.stringify({ action: "settle_execute" }),
+    });
+    const exec = await actionsRoute.POST(execReq, { params: Promise.resolve({ id: c.id }) });
+    expect(exec.status).toBe(200);
+    const data = await exec.json();
+    const penalty = data.waterfall.lines.find((l: { role: string }) => l.role === "penalty_fee");
+    // derived repayment = 1_000_000 principal + 50_000 yield; 200 bps = 21_000
+    expect(penalty?.amount).toBe(21_000);
+    expect(data.waterfall.conservation.difference).toBe(0);
+    expect(data.commitment.status).toBe("settled");
+  });
+
+  it("actions route rejects out-of-range penaltyBps before the engine", async () => {
+    const c = freshCommitment();
+    const url = `http://localhost:3000/api/commitments/${c.id}/actions`;
+    for (const penaltyBps of [10_001, -1, 12.5]) {
+      const req = new NextRequest(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: cookieFor("arbitrator") },
+        body: JSON.stringify({ action: "late_settlement", penaltyBps }),
+      });
+      const res = await actionsRoute.POST(req, { params: Promise.resolve({ id: c.id }) });
+      expect(res.status).toBe(400);
+    }
+  });
 });

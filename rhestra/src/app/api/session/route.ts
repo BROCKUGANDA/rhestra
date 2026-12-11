@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { clientIp, rateLimit } from "@/server/rate-limit";
+import { config } from "@/server/config";
 import { logger } from "@/server/logger";
 import {
   SESSION_COOKIE,
@@ -41,6 +42,20 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const rl = rateLimit(`session:${clientIp(req)}`, { limit: 30, windowMs: 60_000 });
+  // Demo harness gate: POST /api/session mints a signed session for any
+  // requested role without credentials. It is enabled ONLY when the server
+  // was booted with RHESTRA_DEMO_SESSIONS=enabled (plus
+  // RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true under NODE_ENV=production; see
+  // config.demoSessionsEnabled). Default off everywhere. When disabled we
+  // answer 404 {"error":"not_found"} — the same shape as other missing
+  // routes — so the endpoint is not advertised. GET (read own session,
+  // including real auth sessions) and DELETE (clear cookie) stay ungated.
+  if (!config.demoSessionsEnabled) {
+    return NextResponse.json(
+      { error: "not_found", message: "Demo session issuance is disabled." },
+      { status: 404 }
+    );
+  }
   if (!rl.ok) {
     return NextResponse.json({ error: "rate_limited", message: "Too many identity changes." }, { status: 429 });
   }

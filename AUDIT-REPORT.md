@@ -312,3 +312,16 @@ deployed (block 5517017); redeem duplicate did not land after bounded
 retries (stale-provider spent-input rejections; original ref UTxO
 remains valid). Deployer balance 9,915,104,867 lovelace. Details:
 `DEPLOYMENT.md` "Update 2026-12-11 (sixth)".
+
+### Addendum — 2026-12-11 (security-review fixes redeployed to preprod)
+
+The five residual-risk fixes from `SECURITY-REVIEW.md` (internal review,
+not an audit) are now live on-chain: `commitment.commitment.spend` script
+hash `1c7667372a27c2ccf0b12e7a5811ecffb6a929f06c061c39364a8ff3` (address
+`addr_test1wqw8veeh9gnu9n8skyh85kq3anlmd2ff7pkqv8pexe9glucyjzava`, ref tx
+`9d6102ef…85c3`, block 5517117) is CURRENT; `96572ca5…766fb55d` is
+superseded-pre-security-fixes and `eb354e6c…57bb3c3` remains
+superseded-vulnerable with its locked 30 ADA unaffected. Giftcard
+purposes were not redeployed (commitment-only scope; existing ref UTxOs
+remain valid). Deployer balance 9,914,465,310 lovelace. Details:
+`DEPLOYMENT.md` "Update 2026-12-11 (seventh)".

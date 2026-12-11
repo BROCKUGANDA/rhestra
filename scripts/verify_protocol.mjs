@@ -1,4 +1,16 @@
 /* End-to-end protocol verification against the running RHESTRA server. */
+/**
+ * WARNING — demo sessions gate: signIn() below uses POST /api/session,
+ * which mints any role unauthenticated and is therefore DISABLED by
+ * default. The SERVER process must be booted with
+ *   RHESTRA_DEMO_SESSIONS=enabled
+ * and, for a production build (`npm run start`, NODE_ENV=production),
+ * also RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true, e.g.
+ *   RHESTRA_DEMO_SESSIONS=enabled RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true SESSION_SECRET=<32+ chars> npm run start
+ * (PowerShell: $env:RHESTRA_DEMO_SESSIONS="enabled"; $env:RHESTRA_DEMO_SESSIONS_ALLOW_PROD="true")
+ * Setting the env on this script's process does nothing — the gate is
+ * read by the server. With the gate off, signIn fails with 404.
+ */
 import { createHash } from "crypto";
 const BASE = "http://localhost:3000";
 

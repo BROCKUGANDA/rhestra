@@ -44,6 +44,7 @@ const bodySchema = z.object({
   // settlement
   repaymentInput: z.number().int().positive().max(1_000_000_000_000_000).optional(),
   // dispute
+  penaltyBps: z.number().int().min(0).max(10_000).optional(),
   note: z.string().max(400).optional(),
   // evidence
   label: z.string().min(1).max(120).optional(),
@@ -143,7 +144,7 @@ export async function POST(
         case "resolve_fulfillment":
           return resolveToFulfillment(id);
         case "late_settlement":
-          return authorizeLateSettlement(id);
+          return authorizeLateSettlement(id, body.penaltyBps ?? 0);
         case "recover":
           return authorizeRecovery(id);
         case "refund":

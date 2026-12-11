@@ -146,11 +146,21 @@ async function submitDeployments(entries, blueprint) {
   const walletAddress = await wallet.getChangeAddress();
   console.log(`\nDeploying reference scripts from wallet ${walletAddress.slice(0, 24)}...`);
 
+  // Optional scoping: RHESTRA_DEPLOY_ONLY="commitment.commitment.spend"
+  // (comma-separated titles) deploys only those validators. Unset = all.
+  const only = (process.env.RHESTRA_DEPLOY_ONLY ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const byTitle = new Map(entries.map((e) => [e.validator, e]));
   for (const validator of blueprint.validators) {
     const entry = byTitle.get(validator.title);
     if (!entry || entry.purpose === "other") {
       console.log(`  skip ${validator.title} (else/other entries carry no code)`);
+      continue;
+    }
+    if (only.length && !only.includes(validator.title)) {
+      console.log(`  skip ${validator.title} (not in RHESTRA_DEPLOY_ONLY)`);
       continue;
     }
     if (validator.title.endsWith("commitment.spend") && !entry.parameterised) {

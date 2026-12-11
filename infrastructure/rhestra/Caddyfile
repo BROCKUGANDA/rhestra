@@ -1,0 +1,57 @@
+# Rhestra edge site block. Follows the VPS per-project edge convention
+# (same shape as tracewarden's /srv/tracewarden/edge/Caddyfile):
+# the shared nginx edge router owns public :80/:443 and forwards by host/SNI
+# map to this container's loopback ports (8099 http, 8499 https).
+# TLS uses the shared Cloudflare Origin CA wildcard cert for *.aiazimara.com
+# because the zone is Cloudflare-proxied and ACME HTTP-01 cannot complete
+# through the proxy.
+{
+	admin off
+	auto_https disable_redirects
+	default_bind 127.0.0.1
+	skip_install_trust
+}
+
+http://rhestra.aiazimara.com:8099 {
+	redir https://{host}{uri} permanent
+}
+
+https://rhestra.aiazimara.com:8499 {
+	tls /etc/caddy/certs/aiazimara.com.pem /etc/caddy/certs/aiazimara.com.key
+	encode zstd gzip
+	header {
+		-Server
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Resource-Policy same-origin
+	}
+	# SSE feed: preserve streaming (no buffering, no response timeout).
+	handle /api/stream* {
+		reverse_proxy 127.0.0.1:3103 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto https
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3103 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	log {
+		output file /data/rhestra-caddy.log {
+			roll_size 10MiB
+			roll_keep 3
+		}
+		format json
+	}
+}

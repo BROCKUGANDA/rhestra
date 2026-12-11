@@ -495,6 +495,11 @@ export class CommitmentContract {
       parts.push(
         this.payoutOutput({ toPkh: d.originatorPkh, amount: d.collateralAmount }, d.collateralPolicy, d.collateralName),
       );
+    // Dispute bond locked by raiseDispute returns to the arbitrator (the
+    // validator asserts this output on the settle path since the
+    // residual-risk fix; without it the bond lovelace is unaccounted).
+    if (d.bondPaid)
+      parts.push(this.payoutOutput({ toPkh: d.arbitratorPkh, amount: d.disputeBond }, "", ""));
     if (wf.remainder > 0n)
       parts.push(this.payoutOutput({ toPkh: d.originatorPkh, amount: wf.remainder }, d.assetPolicy, d.assetName));
     return this.builder.build(parts, { payer: this.payer(opts) as TxWallet });

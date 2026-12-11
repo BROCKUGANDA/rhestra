@@ -364,3 +364,66 @@ wallet UTxOs). Off-chain builders now bundle the new blueprint
 (`off-chain/src/blueprint.generated.ts` rebundled via `npm test` pretest)
 and `expireUnfunded` returns collateral to the originator. Validators
 remain **unaudited** beyond the audit fix list in `AUDIT-FIXES-BACKEND.md`.
+
+## Update 2026-12-11 (seventh) — security-review-fixed commitment validator redeployed (CURRENT)
+
+The residual-risk security review (`SECURITY-REVIEW.md`, internal review —
+not an audit) fixed five further demonstrated defects in
+`commitment.ak`: distinct-token collateral not preserved in continuing
+UTxOs, publish not verifying collateral is actually locked, dispute bond
+unaccounted on the settle path, smuggled `bond_paid`/`penalty_bps`, and
+smuggled `collateral_released` (each pinned by an Aiken fail-test that
+failed pre-fix; `aiken check` 51 checks, 0 errors, no code changes during
+this deploy). The fixed validator was redeployed to preprod from the
+canonical blueprint (sha256
+`5321badaf55e97f01a952b23d6cb2fe2553b917d58686f188e55ab8603bc8c72` at
+`blueprint/plutus.json`; unparameterised code hash `694efdf8…`). Deploy
+was scoped to the commitment validator only via the new
+`RHESTRA_DEPLOY_ONLY=commitment.commitment.spend` filter in
+`off-chain/scripts/deploy-preprod.mjs` (one tx; giftcard purposes not
+redeployed this run — see below).
+
+**CURRENT `commitment.commitment.spend`** (parameterised
+`system_start_ms=1655683200000`, `slot_length_ms=1000`):
+
+- script hash: `1c7667372a27c2ccf0b12e7a5811ecffb6a929f06c061c39364a8ff3`
+- script address: `addr_test1wqw8veeh9gnu9n8skyh85kq3anlmd2ff7pkqv8pexe9glucyjzava`
+- reference-script tx:
+  `9d6102ef9e934c0ecd3c954d11e48a5ede3d472e3aef0f4c2f758d5555d885c3`,
+  block 5517117, epoch 330 (ref UTxO `9d6102ef…85c3#0`, 47,129,850
+  lovelace, at the deployer wallet; verified via Koios `tx_info` +
+  `utxo_info` and the Demeter/Mesh provider view — on-chain
+  `scriptHash` on the ref UTxO equals the dry-run manifest hash above)
+- fee 639,557 lovelace
+
+**SUPERSEDED-PRE-SECURITY-FIXES:** script hash
+`96572ca5e0b8b6f059e0ac6e77d7f04acaa0de10e08ff027766fb55d`
+(`addr_test1wzt9wt99uzutduzeuzkxua7h7p9v4gx7zrsglup8wehm2hgx2l2st`, ref tx
+`50688177…6703`, block 5517010) — the sixth-update deployment. It fixes
+ExpireUnfunded but lacks the five security-review fixes above. Do not
+deploy new commitments against it. Its reference-script UTxO remains at
+the deployer wallet.
+
+**SUPERSEDED-VULNERABLE:** script hash
+`eb354e6cc96155daea47e5c8ccb5d25403db638726c976fee57bb3c3`
+(`addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d`, tx
+`9ad58e48…3714`, block 5516429) — unchanged from the sixth update. The
+two locked run-1/run-2 Settling UTxOs (30 ADA total) remain at that
+address and are unaffected by this redeploy (only `eb354e6c…` bytes can
+spend them; see fifth update). Its reference-script UTxO also remains at
+the deployer wallet.
+
+Giftcard purposes were **not** redeployed in this run (commitment-only
+scope, above). Their code and hashes are unchanged, and the existing
+reference UTxOs remain valid:
+`giftcard.gift_card.mint` `a8df9ca1…4d85b` (duplicate ref tx
+`5f0b55b4…ed09a`, block 5517017, still at the deployer wallet) and
+`giftcard.redeem.spend` `384477cc…00bad793` (original ref tx
+`a9b155b5…`, block 5516434, still valid). No duplicate giftcard
+reference UTxOs were created this run.
+
+Deployer balance: 9,915,104,867 → **9,914,465,310 lovelace**
+(Δ −639,557 = the single commitment deploy fee; the 47,129,850-lovelace
+reference-script deposit remains in a wallet UTxO). Validators remain
+**unaudited** beyond the fix lists in `AUDIT-FIXES-BACKEND.md` and
+`SECURITY-REVIEW.md`.
