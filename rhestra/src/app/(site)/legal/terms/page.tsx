@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Panel, KV } from "@/components/primitives/ui";
+import { JsonLdScript } from "@/components/seo/JsonLdScript";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -10,6 +12,7 @@ export const metadata: Metadata = {
 export default function TermsPage() {
   return (
     <Panel>
+      {JsonLdScript({ value: buildBreadcrumbJsonLd([{ name: "Home", path: "/" }, { name: "Terms of Service", path: "/legal/terms" }]) })}
       <h1 className="font-display text-[24px] font-semibold text-porcelain">Terms of Service</h1>
       <p className="mt-2 text-xs text-mist">Effective 10 December 2025 · Version 1.0</p>
 

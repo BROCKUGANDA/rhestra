@@ -4,7 +4,7 @@ import { AuthScreen } from "@/components/auth/AuthScreen";
 export const metadata: Metadata = {
   title: "Sign in",
   description: "Sign in to the RHESTRA console with your workspace account.",
-  robots: { index: false, follow: false },
+  robots: { index: false, follow: true },
 };
 
 export default function SignInPage() {

@@ -89,8 +89,8 @@ export function TreasuryView() {
               title="Organizational capital and scheduled obligations"
               lede="One view of the organization's commitments: what is locked as collateral, what matures this month, and whether the treasury comfortably covers the settlement calendar."
               actions={
-                <div className="flex items-end gap-2">
-                  <div className="w-60">
+                <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-end">
+                  <div className="w-full sm:w-60">
                     <label htmlFor="treasury-org" className="sr-only">
                       Organization workspace
                     </label>
@@ -131,7 +131,7 @@ export function TreasuryView() {
                       key: "title",
                       header: "Obligation",
                       render: (c) => (
-                        <button onClick={() => setSelected(c.id)} className="text-left text-[13px] text-porcelain hover:text-ion">
+                        <button onClick={() => setSelected(c.id)} className="break-words text-left text-[13px] text-porcelain hover:text-ion">
                           {c.title}
                         </button>
                       ),

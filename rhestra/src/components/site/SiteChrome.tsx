@@ -69,13 +69,13 @@ export function SiteNav() {
           </Link>
           <Link
             href="/console"
-            className="inline-flex items-center justify-center rounded-[8px] bg-gradient-to-r from-violet-singularity to-[#7FD8F2] px-4 py-2 text-[13px] font-medium text-[#0A0D14] transition-all duration-micro hover:shadow-glowviolet active:brightness-95"
+            className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] bg-gradient-to-r from-violet-singularity to-[#7FD8F2] px-4 py-2 text-[13px] font-medium text-[#0A0D14] transition-all duration-micro hover:shadow-glowviolet active:brightness-95 lg:min-h-0"
           >
             Open console
           </Link>
           <button
             onClick={() => setOpen(true)}
-            className="rounded-md border border-hairline bg-alloy/40 p-2 text-mist transition-colors hover:text-porcelain lg:hidden"
+            className="grid min-h-[44px] min-w-[44px] place-items-center rounded-md border border-hairline bg-alloy/40 text-mist transition-colors hover:text-porcelain lg:hidden"
             aria-label="Open menu"
             aria-expanded={open}
           >
@@ -108,7 +108,7 @@ export function SiteNav() {
                 <RhestraSymbol size={26} />
                 <button
                   onClick={() => setOpen(false)}
-                  className="rounded-md p-1.5 text-mist hover:bg-alloy/50 hover:text-porcelain"
+                  className="grid min-h-[44px] min-w-[44px] place-items-center rounded-md text-mist hover:bg-alloy/50 hover:text-porcelain"
                   aria-label="Close menu"
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
@@ -122,7 +122,7 @@ export function SiteNav() {
                     key={l.href}
                     href={l.href}
                     onClick={() => setOpen(false)}
-                    className="rounded-lg px-3 py-2.5 text-[14px] text-mist transition-colors hover:bg-alloy/40 hover:text-porcelain"
+                    className="flex min-h-[44px] items-center rounded-lg px-3 py-2.5 text-[14px] text-mist transition-colors hover:bg-alloy/40 hover:text-porcelain"
                   >
                     {l.label}
                   </Link>

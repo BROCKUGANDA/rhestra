@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   description:
     "Live commitment flow, liquidity reserves, settlement activity and the 3D commitment graph for the RHESTRA protocol.",
   alternates: { canonical: "/console" },
+  robots: { index: false, follow: true },
 };
 
 export default function ConsoleOverviewPage() {

@@ -45,8 +45,8 @@ export function ToastHost() {
             </div>
             <button
               onClick={() => dismissToast(t.id)}
-              className="text-mist transition-colors hover:text-porcelain"
-              aria-label="Dismiss"
+              className="-mr-2 -mt-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-md text-mist transition-colors hover:bg-alloy/50 hover:text-porcelain"
+              aria-label="Dismiss notification"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <path d="M18 6 6 18M6 6l12 12" />

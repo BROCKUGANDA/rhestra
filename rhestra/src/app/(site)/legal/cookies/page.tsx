@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Panel, KV } from "@/components/primitives/ui";
+import { JsonLdScript } from "@/components/seo/JsonLdScript";
+import { buildBreadcrumbJsonLd } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Cookie Notice",
@@ -10,6 +12,7 @@ export const metadata: Metadata = {
 export default function CookiesPage() {
   return (
     <Panel>
+      {JsonLdScript({ value: buildBreadcrumbJsonLd([{ name: "Home", path: "/" }, { name: "Cookie Notice", path: "/legal/cookies" }]) })}
       <h1 className="font-display text-[24px] font-semibold text-porcelain">Cookie Notice</h1>
       <p className="mt-2 text-xs text-mist">Effective 10 December 2025 · Version 1.0</p>
       <div className="mt-6 space-y-4 text-[14px] leading-relaxed text-mist">

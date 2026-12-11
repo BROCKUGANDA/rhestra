@@ -48,9 +48,9 @@ function Hero({ s }: { s: ProtocolSnapshot }) {
       <div className="absolute inset-0 bg-deep-current" />
       <div className="instrument-grid absolute inset-0" />
       <div className="anim-drift absolute -right-24 -top-24 h-72 w-72 rounded-full bg-violet-singularity/14 blur-3xl" />
-      <div className="relative px-6 py-10 md:px-10 md:py-12">
+      <div className="relative px-4 py-8 sm:px-6 sm:py-10 md:px-10 md:py-12">
         <div className="label-micro text-violet-singularity">Cardano · commitment-native liquidity layer</div>
-        <h1 className="mt-4 max-w-3xl font-display text-[34px] font-semibold leading-[1.12] text-porcelain md:text-[42px]">
+        <h1 className="mt-4 max-w-3xl break-words font-display text-[28px] font-semibold leading-[1.12] text-porcelain sm:text-[34px] md:text-[42px]">
           Capital has a destination.{" "}
           <span className="text-aurora">Liquidity has a purpose.</span>
         </h1>
@@ -219,7 +219,7 @@ export function OverviewView() {
                     }
                   />
                 </div>
-                <div className="relative min-h-[420px] w-full flex-1">
+                <div className="relative min-h-[320px] w-full flex-1 sm:min-h-[380px] lg:min-h-[420px]">
                   <GraphCanvas
                     commitments={s.commitments}
                     pools={s.pools}

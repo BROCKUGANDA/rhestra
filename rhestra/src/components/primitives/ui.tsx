@@ -21,7 +21,7 @@ export function Panel({
 }) {
   return (
     <div
-      className={`${elevated ? "panel-elevated" : "panel"} ${padding ? "p-5" : ""} ${className ?? ""}`}
+      className={`${elevated ? "panel-elevated" : "panel"} ${padding ? "p-4 sm:p-5" : ""} ${className ?? ""}`}
     >
       {children}
     </div>
@@ -38,8 +38,8 @@ export function SectionHeading({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 flex items-end justify-between gap-4">
-      <div>
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1 basis-56">
         <h2 className="font-display text-[15px] font-semibold tracking-wide text-porcelain">
           {title}
         </h2>
@@ -71,14 +71,14 @@ export function PageHeader({
         </div>
         <div className="label-micro">{module}</div>
       </div>
-      <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
-        <div className="max-w-3xl">
-          <h1 className="font-display text-[26px] font-semibold leading-tight text-porcelain">
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 max-w-3xl flex-1 basis-64">
+          <h1 className="break-words font-display text-[22px] font-semibold leading-tight text-porcelain sm:text-[26px]">
             {title}
           </h1>
           <p className="mt-2 text-[14px] leading-relaxed text-mist">{lede}</p>
         </div>
-        {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
     </div>
   );
@@ -112,9 +112,9 @@ export function Stat({
               ? "text-ember"
               : "text-porcelain";
   return (
-    <div className="panel px-4 py-3.5">
+    <div className="panel min-w-0 px-3.5 py-3.5 sm:px-4">
       <div className="label-micro">{label}</div>
-      <div className={`num mt-2 text-[19px] font-medium leading-none ${toneClass}`}>{value}</div>
+      <div className={`num mt-2 break-words text-[17px] font-medium leading-tight sm:text-[19px] ${toneClass}`}>{value}</div>
       {sub ? <div className="mt-1.5 text-xs leading-snug text-mist">{sub}</div> : null}
     </div>
   );
@@ -146,7 +146,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-2xs font-medium uppercase tracking-[0.08em] ${toneClasses[tone]} ${className ?? ""}`}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-2xs font-medium uppercase tracking-[0.08em] ${toneClasses[tone]} ${className ?? ""}`}
     >
       {dot ? <span className="h-1.5 w-1.5 rounded-full bg-current anim-blink" /> : null}
       {children}
@@ -180,7 +180,7 @@ export function Button({
   type?: "button" | "submit";
 }) {
   const base =
-    "inline-flex items-center justify-center gap-2 rounded-[8px] font-medium transition-all duration-micro ease-micro disabled:cursor-not-allowed disabled:opacity-45";
+    "inline-flex items-center justify-center gap-2 rounded-[8px] text-center font-medium leading-snug transition-all duration-micro ease-micro disabled:cursor-not-allowed disabled:opacity-45 max-lg:min-h-[44px]";
   const sizes = size === "sm" ? "px-3 py-1.5 text-xs" : "px-4 py-2 text-[13px]";
   const variants = {
     primary:
@@ -238,7 +238,7 @@ export function Field({
 }
 
 const inputBase =
-  "w-full rounded-[8px] border border-hairline bg-alloy/35 px-3 py-2 text-[13px] text-porcelain placeholder:text-mist/50 transition-colors duration-micro focus:border-violet-singularity/60 focus:outline-none focus:ring-2 focus:ring-violet-singularity/20";
+  "min-h-[44px] w-full rounded-[8px] border border-hairline bg-alloy/35 px-3 py-2 text-[13px] text-porcelain placeholder:text-mist/50 transition-colors duration-micro focus:border-violet-singularity/60 focus:outline-none focus:ring-2 focus:ring-violet-singularity/20 lg:min-h-0"
 
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
   const { className, ...rest } = props;
@@ -273,12 +273,13 @@ export function Tabs({
   onChange: (id: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 border-b border-hairline">
+    <div className="flex items-center gap-1 overflow-x-auto border-b border-hairline">
       {tabs.map((t) => (
         <button
           key={t.id}
           onClick={() => onChange(t.id)}
-          className={`relative px-3.5 py-2.5 text-[13px] font-medium transition-colors duration-micro ${
+          aria-pressed={active === t.id}
+          className={`relative min-h-[44px] shrink-0 whitespace-nowrap px-3.5 py-2.5 text-[13px] font-medium transition-colors duration-micro lg:min-h-0 ${
             active === t.id ? "text-porcelain" : "text-mist hover:text-porcelain"
           }`}
         >
@@ -359,15 +360,15 @@ export function DataTable<T>({
 }) {
   if (rows.length === 0 && empty) return <>{empty}</>;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-[13px]">
+    <div className="overflow-x-auto" role="region" aria-label="Data table" tabIndex={0}>
+      <table className="w-full min-w-[560px] border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-hairline">
-            {columns.map((c) => (
+            {columns.map((c, ci) => (
               <th
                 key={c.key}
                 style={{ width: c.width }}
-                className={`label-micro px-3 py-2.5 text-left font-medium ${c.align === "right" ? "text-right" : ""}`}
+                className={`label-micro px-3 py-2.5 text-left font-medium ${ci === 0 ? "sticky left-0 z-10 bg-basalt" : ""} ${c.align === "right" ? "text-right" : ""}`}
               >
                 {c.header}
               </th>
@@ -383,8 +384,8 @@ export function DataTable<T>({
                 onRowClick ? "cursor-pointer hover:bg-alloy/30" : ""
               }`}
             >
-              {columns.map((c) => (
-                <td key={c.key} className={`px-3 py-2.5 align-middle ${c.align === "right" ? "text-right" : ""}`}>
+              {columns.map((c, ci) => (
+                <td key={c.key} className={`px-3 py-2.5 align-middle ${ci === 0 ? "sticky left-0 z-10 bg-basalt" : ""} ${c.align === "right" ? "text-right" : ""}`}>
                   {c.render ? c.render(row) : (row as Record<string, React.ReactNode>)[c.key]}
                 </td>
               ))}
@@ -416,7 +417,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-hairline px-8 py-12 text-center">
+    <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-hairline px-4 py-10 text-center sm:px-8 sm:py-12">
       {glyph ? <div className="mb-3 text-mist">{glyph}</div> : null}
       <div className="font-display text-[15px] font-medium text-porcelain">{title}</div>
       <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-mist">{note}</p>
@@ -435,7 +436,7 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="rounded-card border border-ember/30 bg-ember/5 px-6 py-5">
+    <div className="rounded-card border border-ember/30 bg-ember/5 px-4 py-5 sm:px-6">
       <div className="flex items-start gap-3">
         <svg className="mt-0.5 h-5 w-5 shrink-0 text-ember" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
           <path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" strokeLinecap="round" strokeLinejoin="round" />
@@ -463,8 +464,8 @@ export function ErrorState({
 export function KV({ k, v, mono = true }: { k: string; v: React.ReactNode; mono?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-hairline/60 py-2 last:border-0">
-      <span className="text-xs text-mist">{k}</span>
-      <span className={`${mono ? "num" : ""} text-right text-[13px] text-porcelain`}>{v}</span>
+      <span className="shrink-0 text-xs text-mist">{k}</span>
+      <span className={`${mono ? "num" : ""} min-w-0 break-all text-right text-[13px] text-porcelain`}>{v}</span>
     </div>
   );
 }

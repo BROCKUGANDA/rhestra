@@ -1,3 +1,4 @@
+import React from "react";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AppStateProvider } from "@/lib/client/store";
@@ -6,6 +7,7 @@ import { getChain, getState } from "@/server/store";
 import { readSessionFromCookies } from "@/server/session";
 import { SITE_URL } from "@/lib/site";
 import { PROTOCOL_VERSION } from "@/lib/protocol/types";
+import { buildSiteGraphJsonLd, serializeJsonLd } from "@/lib/seo";
 
 // Server-fetched initial state: every route renders real protocol content
 // in its SSR HTML (indexable, no loading flash), while client components
@@ -112,51 +114,15 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-/** Organization + WebSite structured data (SEO/AEO grounding). */
+/** Organization + WebSite + SoftwareApplication structured data as one
+ * @graph document (builders in lib/seo.ts; covered by tests/seo.test.ts). */
 function OrganizationJsonLd() {
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "Organization",
-        "@id": `${SITE_URL}/#organization`,
-        name: "RHESTRA",
-        url: SITE_URL,
-        logo: `${SITE_URL}/icon-512.png`,
-        description:
-          "RHESTRA is a programmable liquidity coordination protocol for Cardano: commitment objects, liquidity reservations, deterministic settlement waterfalls and an evidence and attestation registry.",
-        contactPoint: {
-          "@type": "ContactPoint",
-          contactType: "customer support",
-          email: "legal@rhestra.example",
-          areaServed: "Worldwide",
-        },
-        areaServed: ["Africa", "Global"],
-      },
-      {
-        "@type": "WebSite",
-        "@id": `${SITE_URL}/#website`,
-        url: SITE_URL,
-        name: "RHESTRA",
-        publisher: { "@id": `${SITE_URL}/#organization` },
-        inLanguage: "en",
-      },
-      {
-        "@type": "SoftwareApplication",
-        name: "RHESTRA",
-        applicationCategory: "FinanceApplication",
-        operatingSystem: "Web",
-        softwareVersion: PROTOCOL_VERSION,
-        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-      },
-    ],
-  };
-  return (
-    <script
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
-    />
-  );
+  return React.createElement("script", {
+    type: "application/ld+json",
+    dangerouslySetInnerHTML: {
+      __html: serializeJsonLd(buildSiteGraphJsonLd(PROTOCOL_VERSION)),
+    },
+  });
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

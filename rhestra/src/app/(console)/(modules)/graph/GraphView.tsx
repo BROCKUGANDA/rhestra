@@ -84,7 +84,7 @@ export function GraphView() {
             <div className="grid gap-5 xl:grid-cols-[1fr_320px]">
               <Panel padding={false} className="overflow-hidden">
                 {tab === "3d" ? (
-                  <div className="h-[520px]">
+                  <div className="h-[340px] sm:h-[440px] lg:h-[520px]">
                     <GraphCanvas
                       commitments={s.commitments}
                       pools={s.pools}
@@ -203,7 +203,7 @@ export function GraphView() {
                     <KV k="Maturity" v={formatDate(selCommitment.maturityAt)} />
                     <KV k="Depends on" v={selCommitment.graph.dependsOn.join(", ") || "none"} />
                     <KV k="Blocks" v={selCommitment.graph.blocks.join(", ") || "none"} />
-                    <div className="mt-4 flex gap-2">
+                    <div className="mt-4 flex flex-wrap gap-2">
                       <Button size="sm" variant="secondary" onClick={() => setDrawer(selCommitment.id)}>
                         Open full detail
                       </Button>

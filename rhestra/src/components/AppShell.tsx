@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAppState } from "@/lib/client/store";
 import { RhestraSymbol } from "@/components/glyphs/RhestraLogo";
@@ -11,6 +11,7 @@ import { Badge, Button, Select, KV, Input } from "@/components/primitives/ui";
 import { Modal } from "@/components/primitives/overlays";
 import { PROTOCOL_VERSION } from "@/lib/protocol/types";
 import { formatAsset } from "@/lib/protocol/format";
+import { identityInitial, identityMenuItems, nextMenuIndex } from "@/lib/client/identity-menu";
 
 /* ------------------------------------------------------------------ */
 /* Navigation                                                          */
@@ -113,6 +114,11 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           <KV k="Stake address" v={wallet.stakeAddress} />
           <KV k="ADA" v={formatAsset(wallet.balanceLovelace, "ada")} />
           <KV k="tUSDM" v={formatAsset(wallet.balanceTusdm, "tusdm")} />
+          <p className="mt-3 rounded-card border border-hairline bg-alloy/25 px-3 py-2.5 text-xs leading-relaxed text-mist">
+            Simulated wallet in this demo: balances are illustrative and every submission is
+            labeled simulated. With a real CIP-30 wallet (MeshJS BrowserWallet), transactions are
+            built against a Blockfrost/Koios-compatible provider and tracked pending → confirmed/failed.
+          </p>
           <div className="mt-4">
             <Button variant="secondary" size="sm" onClick={() => { disconnectWallet(); onClose(); }}>
               Disconnect
@@ -158,15 +164,21 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
             >
               <div className="font-medium text-porcelain">
                 {walletState === "rejected" && "Connection request rejected"}
-                {walletState === "wrong_network" && "Wrong network"}
+                {walletState === "wrong_network" && "Network mismatch — nothing was submitted"}
                 {walletState === "timeout" && "Wallet provider timeout"}
                 {walletState === "unavailable" && "Wallet unavailable"}
               </div>
+              {walletState === "wrong_network" ? (
+                <div className="mt-2 flex flex-wrap gap-1.5 text-2xs">
+                  <span className="rounded-full border border-solar/40 bg-solar/10 px-2 py-0.5 text-solar">Wallet: mainnet · network id 1</span>
+                  <span className="rounded-full border border-hairline px-2 py-0.5 text-mist">RHESTRA expects: preprod · network id 0</span>
+                </div>
+              ) : null}
               <p className="mt-1 text-xs leading-relaxed text-mist">
                 {walletState === "rejected" &&
-                  "The enable() request was declined in the wallet. Nothing was signed or submitted; no state changed."}
+                  "The CIP-30 enable() request was declined in the wallet. Nothing was signed or submitted; no state changed."}
                 {walletState === "wrong_network" &&
-                  "The wallet reports network id 1 (mainnet). RHESTRA demo is pinned to preprod, network id 0. Switch network in the wallet and retry."}
+                  "Switch the wallet to Cardano Preprod and retry. A transaction built for the wrong network would fail evaluation, so connection stops here — before anything is signed."}
                 {walletState === "timeout" &&
                   "The provider did not answer within the timeout window. Retry, or check the wallet extension."}
                 {walletState === "unavailable" &&
@@ -210,6 +222,14 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
                   )}
                 </button>
               ))}
+              {walletState === "connecting" ? (
+                <p className="rounded-card border border-ion/30 bg-ion/5 px-3 py-2.5 text-xs leading-relaxed text-mist" role="status">
+                  <span className="font-medium text-porcelain">Waiting for wallet approval.</span>{" "}
+                  The CIP-30 enable() request is pending — approve it in your wallet extension.
+                  Nothing is signed or submitted until you confirm, and a submitted transaction
+                  would then move pending → confirmed (or fail at evaluation), never silently.
+                </p>
+              ) : null}
             </div>
           )}
         </div>
@@ -225,13 +245,23 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
 function SettingsPopover() {
   const { soundOn, setSoundOn, hapticsOn, setHapticsOn, playTone } = useAppState();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   return (
     <div className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="rounded-md border border-hairline bg-alloy/40 p-2 text-mist transition-colors duration-micro hover:text-porcelain"
+        className="grid min-h-[44px] min-w-[44px] place-items-center rounded-md border border-hairline bg-alloy/40 text-mist transition-colors duration-micro hover:text-porcelain lg:min-h-0 lg:min-w-0"
         title="Interface preferences"
         aria-label="Interface preferences"
+        aria-haspopup="true"
+        aria-expanded={open}
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
           <path d="M4 7h16M4 12h10M4 17h7" />
@@ -247,7 +277,7 @@ function SettingsPopover() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6 }}
               transition={{ duration: 0.15 }}
-              className="panel-elevated absolute right-0 top-11 z-50 w-72 px-4 py-3"
+              className="panel-elevated absolute right-0 top-12 z-50 w-72 max-w-[calc(100vw-24px)] bg-basalt/95 px-4 py-3"
             >
               <div className="label-micro">Sensory feedback</div>
               <button
@@ -255,7 +285,8 @@ function SettingsPopover() {
                   setSoundOn(!soundOn);
                   if (!soundOn) playTone("confirm");
                 }}
-                className="mt-2 flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-[13px] text-porcelain hover:bg-alloy/50"
+                aria-pressed={soundOn}
+                className="mt-2 flex min-h-[44px] w-full items-center justify-between rounded-lg px-2 py-2 text-left text-[13px] text-porcelain hover:bg-alloy/50 lg:min-h-0"
               >
                 <span>Sound cues</span>
                 <span
@@ -271,7 +302,8 @@ function SettingsPopover() {
               </p>
               <button
                 onClick={() => setHapticsOn(!hapticsOn)}
-                className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-[13px] text-porcelain hover:bg-alloy/50"
+                aria-pressed={hapticsOn}
+                className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-2 py-2 text-left text-[13px] text-porcelain hover:bg-alloy/50 lg:min-h-0"
               >
                 <span>Haptics</span>
                 <span
@@ -303,7 +335,7 @@ function SettingsPopover() {
 function ChainTicker() {
   const { chain, live, stale } = useAppState();
   return (
-    <div className="hidden items-center gap-3 lg:flex">
+    <div className="hidden items-center gap-3 xl:flex">
       {stale ? (
         <Badge tone="solar" dot>
           Index stale
@@ -475,7 +507,16 @@ function MobileNavDrawer({
   onClose: () => void;
   activeHref: string;
 }) {
-  const { session } = useAppState();
+  const { session, signOutSession } = useAppState();
+  const router = useRouter();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
   return (
     <AnimatePresence>
       {open ? (
@@ -501,7 +542,7 @@ function MobileNavDrawer({
               </a>
               <button
                 onClick={onClose}
-                className="rounded-md p-1.5 text-mist hover:bg-alloy/50 hover:text-porcelain"
+                className="grid min-h-[44px] min-w-[44px] place-items-center rounded-md text-mist hover:bg-alloy/50 hover:text-porcelain"
                 aria-label="Close navigation"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
@@ -519,7 +560,7 @@ function MobileNavDrawer({
                       key={item.href}
                       href={item.href}
                       onClick={onClose}
-                      className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-[14px] transition-colors ${
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-[14px] transition-colors ${
                         active
                           ? "bg-violet-singularity/12 text-porcelain"
                           : "text-mist hover:bg-alloy/40 hover:text-porcelain"
@@ -536,14 +577,246 @@ function MobileNavDrawer({
             ))}
             <div className="border-t border-hairline px-2 pb-6 pt-3">
               <div className="num text-2xs text-mist">v{PROTOCOL_VERSION}</div>
-              <div className="mt-1 text-2xs text-mist">
+              <div className="mt-1 break-words text-2xs text-mist">
                 {session ? `Signed in as ${session.label} (${session.role})` : "Visitor session - read only"}
               </div>
+              {session ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void signOutSession().then(() => {
+                      onClose();
+                      router.push("/");
+                    });
+                  }}
+                  className="mt-2 flex min-h-[44px] w-full items-center rounded-lg px-2.5 text-[13px] text-ember transition-colors hover:bg-ember/10"
+                >
+                  Sign out
+                </button>
+              ) : (
+                <a
+                  href="/signin"
+                  onClick={onClose}
+                  className="mt-2 flex min-h-[44px] w-full items-center rounded-lg px-2.5 text-[13px] font-medium text-violet-singularity transition-colors hover:bg-alloy/40"
+                >
+                  Sign in
+                </a>
+              )}
             </div>
           </motion.aside>
         </>
       ) : null}
     </AnimatePresence>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Identity menu (account / session)                                   */
+/* ------------------------------------------------------------------ */
+
+function IdentityMenu({ onOpenIdentity }: { onOpenIdentity: () => void }) {
+  const { session, signOutSession } = useAppState();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const items = identityMenuItems(session);
+  const orgName = session?.orgId
+    ? (ORG_OPTIONS.find((o) => o.id === session.orgId)?.name ?? session.orgId)
+    : null;
+
+  const closeMenu = useCallback((focusTrigger: boolean) => {
+    setOpen(false);
+    if (focusTrigger) buttonRef.current?.focus();
+  }, []);
+
+  /* Move focus into the menu when it opens. */
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>("[data-menu-item]")?.focus();
+  }, [open]);
+
+  /* Keyboard: Escape closes, arrows/Home/End move, Tab cycles (trap-ish). */
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const els = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>("[data-menu-item]") ?? []
+      );
+      if (els.length === 0) return;
+      const current = els.indexOf(document.activeElement as HTMLElement);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu(true);
+      } else if (
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "Home" ||
+        e.key === "End"
+      ) {
+        e.preventDefault();
+        els[nextMenuIndex(current, e.key, els.length)]?.focus();
+      } else if (e.key === "Tab" && current >= 0) {
+        e.preventDefault();
+        const next = e.shiftKey
+          ? current <= 0
+            ? els.length - 1
+            : current - 1
+          : current === els.length - 1
+            ? 0
+            : current + 1;
+        els[next]?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, closeMenu]);
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    await signOutSession(); // DELETE /api/session + local reset + toast
+    setSigningOut(false);
+    setOpen(false);
+    router.push("/");
+  };
+
+  const itemClass =
+    "flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2.5 text-left text-[13px] transition-colors duration-micro hover:bg-alloy/60 disabled:cursor-not-allowed disabled:opacity-50";
+
+  return (
+    <div className="relative" ref={menuRef}>
+      <button
+        ref={buttonRef}
+        id="identity-menu-button"
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="identity-menu"
+        title="Account and session"
+        className="flex min-h-[44px] items-center gap-2 rounded-[8px] border border-hairline bg-alloy/40 px-2.5 py-2 text-xs text-mist transition-colors hover:border-violet-singularity/40 hover:text-porcelain lg:min-h-0"
+      >
+        <span
+          aria-hidden="true"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-hairline bg-basalt text-2xs font-semibold text-violet-singularity"
+        >
+          {identityInitial(session)}
+        </span>
+        <span className="hidden max-w-[130px] truncate md:inline">
+          {session?.label ?? "Visitor"}
+        </span>
+        <span className="shrink-0 uppercase tracking-[0.08em]">
+          {session?.role ?? "visitor"}
+        </span>
+        <svg
+          aria-hidden="true"
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          className={`shrink-0 transition-transform duration-micro ${open ? "rotate-180" : ""}`}
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <AnimatePresence>
+        {open ? (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => closeMenu(false)} aria-hidden="true" />
+            <motion.div
+              id="identity-menu"
+              role="menu"
+              aria-labelledby="identity-menu-button"
+              initial={{ opacity: 0, y: 6, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.15 }}
+              className="panel-elevated absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] max-w-[calc(100vw-24px)] bg-basalt/95 p-2"
+            >
+              <div className="border-b border-hairline px-3 pb-3 pt-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-hairline bg-alloy/60 text-xs font-semibold text-violet-singularity"
+                  >
+                    {identityInitial(session)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-medium text-porcelain" title={session?.label ?? "Visitor"}>
+                      {session?.label ?? "Visitor"}
+                    </div>
+                    <div className="label-micro">
+                      {session ? `${session.role} session · 8h` : "read-only visitor"}
+                    </div>
+                  </div>
+                </div>
+                {session ? (
+                  <div className="mt-2 space-y-0.5 text-2xs text-mist">
+                    {orgName ? <div className="truncate" title={orgName}>{orgName}</div> : null}
+                    {session.email ? (
+                      <div className="break-all">{session.email}</div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-2xs leading-snug text-mist">
+                    You are browsing as a visitor. Sign in to fund, attest, settle or administer.
+                  </p>
+                )}
+              </div>
+              <div className="py-1.5">
+                {items.map((item) =>
+                  item.href ? (
+                    <a
+                      key={item.id}
+                      href={item.href}
+                      role="menuitem"
+                      data-menu-item
+                      tabIndex={-1}
+                      className={itemClass}
+                      onClick={() => setOpen(false)}
+                    >
+                      <span>
+                        <span className="block font-medium">{item.label}</span>
+                        <span className="mt-0.5 block text-2xs leading-snug text-mist">{item.hint}</span>
+                      </span>
+                    </a>
+                  ) : (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      data-menu-item
+                      tabIndex={-1}
+                      disabled={item.id === "signout" && signingOut}
+                      className={`${itemClass} ${item.id === "signout" ? "text-ember hover:bg-ember/10" : "text-porcelain"}`}
+                      onClick={() => {
+                        if (item.id === "signout") {
+                          void handleSignOut();
+                        } else {
+                          setOpen(false);
+                          onOpenIdentity();
+                        }
+                      }}
+                    >
+                      <span>
+                        <span className="block font-medium">
+                          {item.id === "signout" && signingOut ? "Signing out…" : item.label}
+                        </span>
+                        <span className="mt-0.5 block text-2xs leading-snug text-mist">{item.hint}</span>
+                      </span>
+                    </button>
+                  )
+                )}
+              </div>
+            </motion.div>
+          </>
+        ) : null}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -629,44 +902,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen w-full flex-col lg:pl-[236px]">
         {/* Topbar */}
         <header className="sticky top-0 z-30 border-b border-hairline bg-obsidian/80 backdrop-blur-xl">
-          <div className="flex items-center gap-3 px-4 py-2.5 md:px-6">
+          <div className="flex items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5 md:px-6">
             {/* Mobile nav trigger */}
             <button
               onClick={() => setNavOpen(true)}
-              className="rounded-md border border-hairline bg-alloy/40 p-2 text-mist transition-colors hover:text-porcelain lg:hidden"
+              className="grid min-h-[44px] min-w-[44px] shrink-0 place-items-center rounded-md border border-hairline bg-alloy/40 text-mist transition-colors hover:text-porcelain lg:hidden lg:min-h-0 lg:min-w-0"
               aria-label="Open navigation"
+              aria-haspopup="true"
+              aria-expanded={navOpen}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
                 <path d="M4 7h16M4 12h16M4 17h16" />
               </svg>
             </button>
-            <a href="/console" className="lg:hidden">
+            <a href="/console" className="shrink-0 lg:hidden" aria-label="RHESTRA console home">
               <RhestraSymbol size={26} />
             </a>
             <div className="hidden sm:block">
               <ChainTicker />
             </div>
             <div className="flex-1" />
-            <Badge tone="ion" className="hidden md:inline-flex">Preprod · simulated</Badge>
+            <Badge tone="ion" className="hidden whitespace-nowrap md:inline-flex">Preprod · simulated</Badge>
             <SettingsPopover />
-            {/* Identity / RBAC chip */}
-            {!session ? (
-              <a
-                href="/signin"
-                className="hidden rounded-[8px] px-2 py-2 text-xs font-medium text-violet-singularity transition-colors duration-micro hover:text-porcelain sm:block"
-              >
-                Sign in
-              </a>
-            ) : null}
-            <button
-              onClick={() => setIdentityOpen(true)}
-              className="flex items-center gap-2 rounded-[8px] border border-hairline bg-alloy/40 px-3 py-2 text-xs text-mist transition-colors hover:border-violet-singularity/40 hover:text-porcelain"
-              title="Identity and role"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-current" style={{ color: session ? "#8FF0D0" : "#99A3B5" }} />
-              <span className="hidden md:inline">{session?.label ?? "Visitor"}</span>
-              <span className="uppercase tracking-[0.08em]">{session?.role ?? "visitor"}</span>
-            </button>
+            {/* Identity / session menu: sign-in/sign-out live here */}
+            <IdentityMenu onOpenIdentity={() => setIdentityOpen(true)} />
             <Button
               size="sm"
               variant={wallet && walletState === "connected" ? "success" : "primary"}
@@ -680,13 +939,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <span className="hidden md:inline text-mist">{wallet.walletName}</span>
                 </>
               ) : (
-                "Connect wallet"
+                <>
+                  <span className="sm:hidden">Wallet</span>
+                  <span className="hidden sm:inline">Connect wallet</span>
+                </>
               )}
             </Button>
           </div>
         </header>
 
-        <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
+        <main className="min-w-0 flex-1 px-3 py-5 sm:px-4 sm:py-6 md:px-8 md:py-8">
           {/* Enter-only page transition: unmounts must never race a render
               while WebGL canvases are alive on the outgoing page. */}
           <motion.div

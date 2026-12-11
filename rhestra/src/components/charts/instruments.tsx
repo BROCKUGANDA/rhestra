@@ -49,7 +49,7 @@ export function Trendline({
   const color = TONE_STROKE[tone];
   const gid = `tg-${tone}-${height}`;
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible">
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ height }} className="block w-full max-w-full overflow-visible" role="img" aria-label="Trend">
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity="0.28" />

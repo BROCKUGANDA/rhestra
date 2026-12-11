@@ -146,12 +146,13 @@ export function ExchangeView() {
                   />
                 </Field>
               </div>
-              <div className="mt-3 flex items-center justify-between">
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <span className="num text-xs text-mist">
                   {filtered.length} of {fundable.length} open commitments match
                 </span>
-                <div className="w-44">
-                  <Select value={sort} onChange={(e) => setSort(e.target.value)}>
+                <div className="w-full sm:w-44">
+                  <label htmlFor="exchange-sort" className="sr-only">Sort commitments</label>
+                  <Select id="exchange-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
                     <option value="maturity">Sort: nearest maturity</option>
                     <option value="yield">Sort: highest yield</option>
                     <option value="size">Sort: largest target</option>
@@ -217,27 +218,27 @@ function ListingCard({ c, onOpen }: { c: Commitment; onOpen: () => void }) {
   return (
     <button
       onClick={onOpen}
-      className="panel group flex flex-col gap-4 p-5 text-left transition-all duration-standard hover:-translate-y-[2px] hover:border-violet-singularity/35 hover:shadow-lift"
+      className="panel group flex flex-col gap-4 p-4 text-left transition-all duration-standard hover:-translate-y-[2px] hover:border-violet-singularity/35 hover:shadow-lift sm:p-5"
     >
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="num text-2xs text-mist">{c.id}</span>
             <Badge tone={STATUS_META[c.status].tone}>{STATUS_META[c.status].label}</Badge>
           </div>
-          <h3 className="mt-2 font-display text-[15px] font-semibold leading-snug text-porcelain">
+          <h3 className="mt-2 break-words font-display text-[15px] font-semibold leading-snug text-porcelain">
             {c.title}
           </h3>
-          <div className="mt-1 text-xs text-mist">
+          <div className="mt-1 break-words text-xs text-mist">
             {c.orgName} · {CATEGORY_LABEL[c.category]}
           </div>
         </div>
-        <Badge tone={RISK_TONE[c.riskCategory]}>{riskLabel(c.riskCategory)}</Badge>
+        <Badge tone={RISK_TONE[c.riskCategory]} className="shrink-0">{riskLabel(c.riskCategory)}</Badge>
       </div>
 
       <div className="grid grid-cols-3 gap-3">
         <div>
-          <div className="num text-[14px] text-porcelain">{formatAsset(c.targetAmount, c.asset, { compact: true })}</div>
+          <div className="num break-words text-[14px] leading-snug text-porcelain">{formatAsset(c.targetAmount, c.asset, { compact: true })}</div>
           <div className="label-micro mt-0.5">Target</div>
         </div>
         <div>

@@ -57,6 +57,15 @@
     color-scheme: dark;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    /* Guard against a stray wide child painting a page-level scrollbar;
+       `clip` (unlike `hidden`) creates no scroll container, so the sticky
+       header keeps working. Inner regions still scroll deliberately. */
+    overflow-x: clip;
+  }
+  /* Grid blowout guard: grid tracks must be allowed to shrink below the
+     min-content size of long titles/amounts inside them. */
+  .grid > * {
+    min-width: 0;
   }
   body {
     -webkit-tap-highlight-color: transparent;

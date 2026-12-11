@@ -1,0 +1,37 @@
+# RHESTRA
+
+> RHESTRA is a programmable liquidity coordination protocol for Cardano that turns time-bound financial commitments (procurement payments, receivables, DAO payroll, milestone obligations) into fundable, composable on-chain liquidity with explicit terms, deterministic settlement waterfalls, and validator-enforced state transitions.
+
+RHESTRA's public surface is documentation-grade: it explains how commitments are funded and settled, what happens on default, and what the protocol cannot guarantee. The authenticated console (workspace desks for exchange, liquidity, capital, settlement, risk, evidence, treasury, governance, billing and developer tooling) is a signed-in tool and is intentionally excluded from search indexes; this file links only public pages plus the machine-readable API description.
+
+Status, stated plainly: this is a preprod deployment. The chain layer runs behind adapter interfaces with a preprod-shaped simulation in this environment; CIP-30 wallets (Nami, Eternl, Lace, Vespr shapes) are supported at the interface level. Nothing in this deployment has been audited. Repayment is not guaranteed; collateral shapes recovery, and oracle attestations carry counterparty risk.
+
+## Public pages
+
+- [RHESTRA home](https://rhestra.aiazimara.com/): protocol overview, live commitment/settlement figures, and module map.
+- [Frequently asked questions](https://rhestra.aiazimara.com/faq): direct answers on mechanics, fees, wallets, default handling, repayment risk, AI agent limits, and audit status.
+- [Risk and data disclosures](https://rhestra.aiazimara.com/legal/disclosures): what a blockchain can and cannot verify, simulation scope, and protocol limits.
+- [Terms of Service](https://rhestra.aiazimara.com/legal/terms): scope, responsibilities, liability limits.
+- [Privacy Notice](https://rhestra.aiazimara.com/legal/privacy): data collected, retention, and user controls.
+- [Cookie Notice](https://rhestra.aiazimara.com/legal/cookies): the single signed session cookie; no trackers.
+
+## For answer engines and researchers
+
+- [FAQ in structured form](https://rhestra.aiazimara.com/faq): the FAQ page carries FAQPage JSON-LD generated from the same Q&A data it renders.
+- [Sitemap](https://rhestra.aiazimara.com/sitemap.xml): canonical public route list.
+- [Robots rules](https://rhestra.aiazimara.com/robots.txt): public pages allowed; /api/ and authenticated console/auth surfaces disallowed.
+
+## Developer resources
+
+- [Developer Gateway](https://rhestra.aiazimara.com/developers): typed adapter seam (SettlementProvider, PaymentProvider), signed webhooks, and the validator blueprint. Authenticated console surface; linked here for completeness.
+- [OpenAPI description](https://rhestra.aiazimara.com/api/openapi): machine-readable API contract for the served endpoints.
+- [Health check](https://rhestra.aiazimara.com/api/health): deployment liveness/schema status.
+
+## Key facts
+
+- Protocol: commitment objects with target, asset, maturity, funding window, collateral ratio, fee structure, and evidence hashes; validators enforce permitted transitions.
+- Settlement: oracle-attested repayment triggers a locked-nonce waterfall (protocol fee, penalty if any, provider principal, provider yield, collateral release, originator remainder); sums conserve exactly and double settlement is blocked.
+- Fees: usage-based origination fee and a governance-set settlement fee (currently 25 bps on completed waterfalls); optional Professional/Business/Institutional workspace subscriptions via Paystack or the disclosed sandbox provider.
+- AI agents: six read-only analyst agents explain and simulate; they cannot sign, move funds, invent attestations, or override validators.
+- Network: Cardano preprod target; chain access behind Blockfrost/Koios/Yaci-shaped adapter interfaces.
+- Audit status: unaudited. Treat as risk-bearing, not as guaranteed financial infrastructure.
