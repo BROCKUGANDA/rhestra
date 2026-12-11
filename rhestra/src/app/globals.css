@@ -1,0 +1,319 @@
+@import "@fontsource/sora/400.css";
+@import "@fontsource/sora/500.css";
+@import "@fontsource/sora/600.css";
+@import "@fontsource/sora/700.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/instrument-serif/400.css";
+@import "@fontsource/instrument-serif/400-italic.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   RHESTRA DESIGN TOKENS
+   Obsidian architecture + liquid aurora + precision instrumentation
+   ============================================================ */
+:root {
+  /* Chromatic architecture */
+  --rhe-obsidian: #080b13;
+  --rhe-basalt: #141a25;
+  --rhe-alloy: #202b3a;
+  --rhe-violet: #9b87ff;
+  --rhe-glacier: #8ff0d0;
+  --rhe-ion: #6de3ff;
+  --rhe-solar: #ffb86b;
+  --rhe-ember: #ff6b76;
+  --rhe-mist: #99a3b5;
+  --rhe-porcelain: #e8eaf2;
+
+  /* Derived surfaces */
+  --rhe-panel: rgba(20, 26, 37, 0.72);
+  --rhe-elevated: rgba(32, 43, 58, 0.55);
+  --rhe-hairline: rgba(153, 163, 181, 0.14);
+  --rhe-hairline-strong: rgba(153, 163, 181, 0.26);
+
+  /* Motion language: micro 120-180ms, standard 200-320ms, expressive 450-750ms */
+  --rhe-micro: 150ms;
+  --rhe-standard: 260ms;
+  --rhe-expressive: 620ms;
+  --rhe-ease-micro: cubic-bezier(0.3, 0, 0.2, 1);
+  --rhe-ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --rhe-ease-expressive: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Typography */
+  --font-sora: "Sora";
+  --font-inter: "Inter";
+  --font-plex: "IBM Plex Mono";
+  --font-instrument: "Instrument Serif";
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button, a, input, select, textarea {
+    touch-action: manipulation;
+  }
+  /* Cross-browser range inputs (Safari + Firefox explicit tracks/thumbs) */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 22px;
+    background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(32, 43, 58, 0.9);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    margin-top: -6px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #9B87FF;
+    border: 2px solid #080B13;
+    box-shadow: 0 0 0 1px rgba(155, 135, 255, 0.4);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(32, 43, 58, 0.9);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #9B87FF;
+    border: 2px solid #080B13;
+  }
+  body {
+    @apply bg-obsidian text-porcelain font-body antialiased;
+    font-feature-settings: "ss01" on, "cv05" on;
+    /* Layered atmosphere: obsidian base with two restrained aurora washes */
+    background:
+      radial-gradient(1100px 520px at 82% -12%, rgba(155, 135, 255, 0.09), transparent 62%),
+      radial-gradient(900px 480px at -8% 28%, rgba(109, 227, 255, 0.055), transparent 58%),
+      radial-gradient(720px 420px at 60% 108%, rgba(143, 240, 208, 0.04), transparent 60%),
+      var(--rhe-obsidian);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: rgba(155, 135, 255, 0.32);
+    color: var(--rhe-porcelain);
+  }
+
+  /* Precision scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(153, 163, 181, 0.28) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(153, 163, 181, 0.24);
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /* Focus discipline */
+  :focus-visible {
+    outline: 2px solid rgba(155, 135, 255, 0.65);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+@layer components {
+  /* Panel - the fundamental RHESTRA surface */
+  .panel {
+    background: var(--rhe-panel);
+    border: 1px solid var(--rhe-hairline);
+    border-radius: 14px;
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+  /* Browsers without backdrop-filter get an opaque surface instead. */
+  @supports not ((backdrop-filter: blur(14px)) or (-webkit-backdrop-filter: blur(14px))) {
+    .panel {
+      background: rgba(17, 22, 31, 0.94);
+    }
+  }
+  .panel-elevated {
+    background: var(--rhe-elevated);
+    border: 1px solid var(--rhe-hairline-strong);
+    border-radius: 14px;
+  }
+  .hairline {
+    border-color: var(--rhe-hairline);
+  }
+
+  /* Financial figures always render tabular, monospaced */
+  .num {
+    font-family: var(--font-plex), monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .label-micro {
+    @apply text-2xs uppercase tracking-[0.14em] text-mist;
+    font-weight: 500;
+  }
+
+  /* Signature gradient text - reserved for display statements only */
+  .text-aurora {
+    background: linear-gradient(100deg, #9b87ff 10%, #6de3ff 90%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .text-glacial {
+    background: linear-gradient(100deg, #8ff0d0 10%, #6de3ff 90%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .text-solar-accrual {
+    background: linear-gradient(100deg, #ffb86b 5%, #9b87ff 95%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Animated capital-flow path along SVG edges */
+  .flow-path {
+    stroke-dasharray: 6 7;
+    animation: rhe-flow 1.6s linear infinite;
+  }
+
+  /* Skeleton shimmer */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background: rgba(32, 43, 58, 0.5);
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(153, 163, 181, 0.09),
+      transparent
+    );
+    animation: rhe-shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* Fine instrument grid for hero surfaces */
+  .instrument-grid {
+    background-image:
+      linear-gradient(rgba(153, 163, 181, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(153, 163, 181, 0.05) 1px, transparent 1px);
+    background-size: 44px 44px;
+    -webkit-mask-image: radial-gradient(75% 68% at 50% 40%, black 30%, transparent 100%);
+    mask-image: radial-gradient(75% 68% at 50% 40%, black 30%, transparent 100%);
+  }
+
+  .radial-pulse {
+    animation: rhe-radial 1.15s var(--rhe-ease-expressive) 1;
+    transform-origin: center;
+  }
+}
+
+@keyframes rhe-flow {
+  to {
+    stroke-dashoffset: -13;
+  }
+}
+@keyframes rhe-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes rhe-radial {
+  0% {
+    transform: scale(0.82);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@keyframes rhe-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0);
+  }
+}
+@keyframes rhe-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes rhe-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-drift {
+  animation: rhe-drift 7s ease-in-out infinite;
+}
+.anim-blink {
+  animation: rhe-blink 1.8s ease-in-out infinite;
+}
+.anim-enter {
+  animation: rhe-enter var(--rhe-standard) var(--rhe-ease-standard) both;
+}
+
+/* Safe-area support for notched devices */
+.safe-bottom {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+/* Respect reduced-motion preferences everywhere */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

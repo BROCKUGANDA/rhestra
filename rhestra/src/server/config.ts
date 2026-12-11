@@ -1,0 +1,79 @@
+/**
+ * Central server configuration.
+ * Reads environment once, validates shapes, and never leaks secret values
+ * to the client bundle. Unknown keys are ignored; missing optional values
+ * fall back to safe, explicitly-labeled defaults.
+ */
+
+
+function optional(key: string): string | undefined {
+  const v = process.env[key];
+  return v && v.trim().length > 0 ? v.trim() : undefined;
+}
+
+function secret(key: string, devFallback: string): string {
+  const v = optional(key);
+  const isProd = process.env.NODE_ENV === "production";
+  if (v) {
+    if (isProd && (v === devFallback || v.length < 32)) {
+      throw new Error(
+        `[rhestra:config] ${key} must be set to a strong value (>= 32 chars, not the development default) in production`
+      );
+    }
+    return v;
+  }
+  if (isProd) {
+    // No persistent secret configured: fall back to a cryptographically
+    // random process-unique key (sessions reset on restart) and log loudly,
+    // rather than crash the deployment or reuse a predictable value.
+    // WebCrypto (not node:crypto): this module also loads in the edge
+    // middleware runtime, where node: imports are unavailable.
+    const generated = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[rhestra:config] ${key} is not set. Sessions are signed with a process-unique ephemeral key; set ${key} for stable sessions.`
+    );
+    return generated;
+  }
+  return devFallback;
+}
+
+export const config = {
+  nodeEnv: process.env.NODE_ENV ?? "development",
+  isProduction: process.env.NODE_ENV === "production",
+  /** Absolute site origin used for metadata, sitemap, robots, canonicals. */
+  get siteUrl(): string {
+    const raw = optional("NEXT_PUBLIC_SITE_URL") ?? "http://localhost:3000";
+    return raw.replace(/\/$/, "");
+  },
+  /** HMAC secret for signed session cookies. */
+  sessionSecret: secret("SESSION_SECRET", "rhestra-dev-session-secret"),
+  /** Paystack secret key (sk_live_… / sk_test_…). Absent => sandbox provider. */
+  paystackSecret: optional("PAYSTACK_SECRET_KEY"),
+  /** Koios preprod API key. Present => live Koios tip reads are attempted. */
+  koiosPreprodKey: optional("KOIOS_PREPROD_KEY"),
+  /** Koios preprod base URL (no trailing path); overridable for tests/self-hosted. */
+  koiosPreprodUrl: optional("KOIOS_PREPROD_URL") ?? "https://preprod.koios.rest/api/v1",
+  /** RHESTRA_CHAIN_MODE: "preprod" | "simulated" | undefined (default simulated unless a key is set). */
+  get chainMode(): string | undefined {
+    const v = optional("RHESTRA_CHAIN_MODE")?.toLowerCase();
+    return v === "preprod" || v === "simulated" ? v : undefined;
+  },
+  /** True when live Koios preprod reads should be attempted (see koios.ts). */
+  get useKoiosPreprod(): boolean {
+    if (this.chainMode === "simulated") return false;
+    return Boolean(this.koiosPreprodKey) || this.chainMode === "preprod";
+  },
+  /** Public site info used in JSON-LD and legal pages. */
+  contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "legal@rhestra.example",
+  /** Geo metadata (product base: Nairobi, Kenya - Africa-to-global). */
+  geo: {
+    region: "KE-01",
+    placename: "Nairobi",
+    position: "-1.286389;36.817223",
+  },
+} as const;
+
+export type AppConfig = typeof config;

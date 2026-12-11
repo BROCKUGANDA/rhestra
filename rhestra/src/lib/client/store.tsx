@@ -1,0 +1,521 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ChainState, ProtocolEvent, WalletDescriptor } from "@/lib/protocol/types";
+import type { ProtocolSnapshot } from "@/lib/protocol/api";
+import { can, type CapabilityAction, type Role } from "@/lib/protocol/rbac";
+
+/* ------------------------------------------------------------------ */
+/* Session (RBAC identity, separate from the wallet)                   */
+/* ------------------------------------------------------------------ */
+
+export interface ClientSession {
+  sid: string;
+  role: Role;
+  orgId?: string;
+  providerId: string;
+  label: string;
+  email?: string;
+  exp: number;
+}
+
+export type { Role, CapabilityAction };
+export { can };
+
+/* ------------------------------------------------------------------ */
+/* Wallet session                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface WalletSession {
+  walletId: string;
+  walletName: string;
+  address: string;
+  stakeAddress: string;
+  networkId: number;
+  balanceLovelace: number;
+  balanceTusdm: number;
+}
+
+export type SimulateMode =
+  | "normal"
+  | "no_wallets"
+  | "rejected"
+  | "wrong_network"
+  | "timeout"
+  | "insufficient_ada";
+
+export type WalletUiState =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "rejected"
+  | "unavailable"
+  | "wrong_network"
+  | "timeout";
+
+/* ------------------------------------------------------------------ */
+/* Toasts, sound, haptics                                              */
+/* ------------------------------------------------------------------ */
+
+export interface Toast {
+  id: number;
+  title: string;
+  detail?: string;
+  tone: "info" | "success" | "attention" | "error";
+}
+
+export type ToneName = "confirm" | "allocation" | "settlement" | "warning";
+
+interface AppState {
+  snapshot: ProtocolSnapshot | null;
+  loading: boolean;
+  loadError: string | null;
+  stale: boolean;
+  refresh: () => Promise<void>;
+  chain: ChainState | null;
+  live: boolean;
+  toasts: Toast[];
+  pushToast: (t: Omit<Toast, "id">) => void;
+  dismissToast: (id: number) => void;
+  wallet: WalletSession | null;
+  walletState: WalletUiState;
+  wallets: WalletDescriptor[];
+  discoverWallets: (mode: SimulateMode) => Promise<WalletDescriptor[]>;
+  connectWallet: (walletId: string, mode: SimulateMode) => Promise<boolean>;
+  disconnectWallet: () => void;
+  simulate: SimulateMode;
+  setSimulate: (m: SimulateMode) => void;
+  soundOn: boolean;
+  setSoundOn: (v: boolean) => void;
+  hapticsOn: boolean;
+  setHapticsOn: (v: boolean) => void;
+  playTone: (t: ToneName) => void;
+  buzz: (pattern?: number[]) => void;
+  session: ClientSession | null;
+  refreshSession: () => Promise<void>;
+  setIdentity: (opts: { role: Role; orgId?: string; email?: string }) => Promise<boolean>;
+  signOutSession: () => Promise<void>;
+  can: (action: CapabilityAction) => boolean;
+}
+
+const Ctx = createContext<AppState | null>(null);
+
+export function useAppState(): AppState {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useAppState outside provider");
+  return v;
+}
+
+let toastId = 1;
+
+export function AppStateProvider({
+  children,
+  initialSnapshot = null,
+  initialSession = null,
+}: {
+  children: React.ReactNode;
+  initialSnapshot?: ProtocolSnapshot | null;
+  initialSession?: ClientSession | null;
+}) {
+  const [snapshot, setSnapshot] = useState<ProtocolSnapshot | null>(initialSnapshot);
+  const [loading, setLoading] = useState(!initialSnapshot);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [chain, setChain] = useState<ChainState | null>(initialSnapshot?.chain ?? null);
+  const [live, setLive] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [wallet, setWallet] = useState<WalletSession | null>(null);
+  const [walletState, setWalletState] = useState<WalletUiState>("disconnected");
+  const [wallets, setWallets] = useState<WalletDescriptor[]>([]);
+  const [simulate, setSimulateState] = useState<SimulateMode>("normal");
+  const [soundOn, setSoundOnState] = useState(false);
+  const [hapticsOn, setHapticsOnState] = useState(false);
+  const [session, setSession] = useState<ClientSession | null>(initialSession);
+  const audioRef = useRef<AudioContext | null>(null);
+  const lastEventRef = useRef<string>("");
+  const refreshAbortRef = useRef<AbortController | null>(null);
+
+  const pushToast = useCallback((t: Omit<Toast, "id">) => {
+    const id = toastId++;
+    setToasts((prev) => [...prev.slice(-4), { ...t, id }]);
+    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 7000);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
+  /* Fetch with dedupe: an in-flight request is reused, a newer one aborts
+     the older one, and AbortError never surfaces as a load failure. */
+  const refresh = useCallback(async () => {
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+    try {
+      const res = await fetch("/api/protocol", { cache: "no-store", signal: controller.signal });
+      if (!res.ok) throw new Error(`Protocol index returned ${res.status}`);
+      const data = (await res.json()) as ProtocolSnapshot;
+      setSnapshot(data);
+      setChain(data.chain);
+      setLoadError(null);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return;
+      setLoadError(e instanceof Error ? e.message : "Failed to load protocol index");
+    } finally {
+      if (refreshAbortRef.current === controller) {
+        refreshAbortRef.current = null;
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  /* SSE subscription: only events emitted after connect are toasted;
+     reconnect uses jittered exponential backoff (3s..30s). */
+  useEffect(() => {
+    let es: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) return;
+      es = new EventSource("/api/stream");
+      es.onopen = () => {
+        setLive(true);
+        attempt = 0;
+      };
+      es.onmessage = (m) => {
+        try {
+          const msg = JSON.parse(m.data) as { kind: string; chain?: ChainState; event?: ProtocolEvent };
+          if (msg.kind === "tick" && msg.chain) {
+            setChain(msg.chain);
+            setLive(true);
+          }
+          if (msg.kind === "event" && msg.event) {
+            const ev = msg.event;
+            if (ev.id !== lastEventRef.current) {
+              lastEventRef.current = ev.id;
+              pushToast({
+                title: ev.summary,
+                tone:
+                  ev.severity === "critical"
+                    ? "error"
+                    : ev.severity === "attention"
+                      ? "attention"
+                      : "info",
+              });
+              void refresh();
+            }
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+      es.onerror = () => {
+        setLive(false);
+        es?.close();
+        attempt += 1;
+        const base = Math.min(30_000, 1_000 * 2 ** attempt);
+        const jittered = base / 2 + Math.random() * (base / 2);
+        retry = setTimeout(connect, jittered);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      es?.close();
+      if (retry) clearTimeout(retry);
+    };
+  }, [pushToast, refresh]);
+
+  /* Initial load + safety polling when the SSE channel is unavailable. */
+  useEffect(() => {
+    if (!initialSnapshot) void refresh();
+    const poll = setInterval(() => void refresh(), 30_000);
+    return () => clearInterval(poll);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refresh]);
+
+  /* Restore persisted prefs. */
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("rhestra.prefs");
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p.simulate) setSimulateState(p.simulate);
+        if (typeof p.soundOn === "boolean") setSoundOnState(p.soundOn);
+        if (typeof p.hapticsOn === "boolean") setHapticsOnState(p.hapticsOn);
+        if (p.wallet) {
+          setWallet(p.wallet);
+          setWalletState("connected");
+        }
+      }
+    } catch {
+      // first run
+    }
+  }, []);
+
+  const persistPrefs = useCallback(() => {
+    try {
+      localStorage.setItem(
+        "rhestra.prefs",
+        JSON.stringify({ simulate, soundOn, hapticsOn, wallet })
+      );
+    } catch {
+      // storage unavailable
+    }
+  }, [simulate, soundOn, hapticsOn, wallet]);
+
+  useEffect(persistPrefs, [persistPrefs]);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/session", { cache: "no-store" });
+      const data = await res.json();
+      setSession(data.session?.role && data.session.role !== "visitor" ? data.session : null);
+    } catch {
+      // keep current state on transient failure
+    }
+  }, []);
+
+  const setIdentity = useCallback(
+    async (opts: { role: Role; orgId?: string; email?: string }) => {
+      try {
+        const res = await fetch("/api/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(opts),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          pushToast({
+            title: "Identity change failed",
+            detail: data.message ?? "The session could not be issued.",
+            tone: "error",
+          });
+          return false;
+        }
+        setSession(data.session);
+        pushToast({
+          title: `Signed in as ${data.session.label}`,
+          detail: `Role: ${data.session.role}`,
+          tone: "success",
+        });
+        playToneRef.current?.("confirm");
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const signOutSession = useCallback(async () => {
+    try {
+      await fetch("/api/session", { method: "DELETE" });
+    } finally {
+      setSession(null);
+      pushToast({ title: "Signed out", detail: "Read-only visitor session.", tone: "info" });
+    }
+  }, [pushToast]);
+
+  const discoverWallets = useCallback(async (mode: SimulateMode) => {
+    const res = await fetch(`/api/wallet?simulate=${mode}`);
+    const data = await res.json();
+    setWallets(data.wallets);
+    return data.wallets as WalletDescriptor[];
+  }, []);
+
+  const playTone = useCallback(
+    (tone: ToneName) => {
+      if (!soundOn) return;
+      try {
+        audioRef.current ??= new AudioContext();
+        const ctx = audioRef.current;
+        if (ctx.state === "suspended") void ctx.resume();
+        const now = ctx.currentTime;
+        const spec: Record<ToneName, { freq: number[]; dur: number; type: OscillatorType }> = {
+          confirm: { freq: [523.25, 659.25], dur: 0.16, type: "sine" },
+          allocation: { freq: [392, 523.25], dur: 0.18, type: "sine" },
+          settlement: { freq: [523.25, 659.25, 783.99], dur: 0.24, type: "sine" },
+          warning: { freq: [311.13, 233.08], dur: 0.22, type: "triangle" },
+        };
+        const { freq, dur, type } = spec[tone];
+        freq.forEach((f, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.value = f;
+          const t0 = now + i * dur * 0.7;
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + dur + 0.05);
+        });
+      } catch {
+        // audio unavailable
+      }
+    },
+    [soundOn]
+  );
+  const playToneRef = useRef(playTone);
+  playToneRef.current = playTone;
+
+  const buzz = useCallback(
+    (pattern: number[] = [12]) => {
+      if (!hapticsOn) return;
+      try {
+        navigator.vibrate?.(pattern);
+      } catch {
+        // unsupported
+      }
+    },
+    [hapticsOn]
+  );
+  const buzzRef = useRef(buzz);
+  buzzRef.current = buzz;
+
+  const connectWallet = useCallback(
+    async (walletId: string, mode: SimulateMode) => {
+      setWalletState("connecting");
+      try {
+        const res = await fetch("/api/wallet", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "connect", walletId, simulate: mode }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          const code = data.code ?? "unavailable";
+          setWalletState(
+            code === "rejected"
+              ? "rejected"
+              : code === "wrong_network"
+                ? "wrong_network"
+                : code === "timeout"
+                  ? "timeout"
+                  : "unavailable"
+          );
+          pushToast({
+            title: "Wallet connection failed",
+            detail: data.message ?? "The wallet could not be connected.",
+            tone: "error",
+          });
+          playToneRef.current?.("warning");
+          return false;
+        }
+        setWallet(data.connection);
+        setWalletState("connected");
+        pushToast({
+          title: `${data.connection.walletName} connected on preprod`,
+          detail: data.connection.address.slice(0, 24) + "…",
+          tone: "success",
+        });
+        playToneRef.current?.("confirm");
+        buzzRef.current?.();
+        // Connecting a wallet implies an organization identity for RBAC.
+        setSession((current) => {
+          if (current) return current;
+          void (async () => {
+            const res2 = await fetch("/api/session", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ role: "member", label: `${data.connection.walletName} member` }),
+            });
+            if (res2.ok) {
+              const d2 = await res2.json();
+              if (d2.ok) setSession(d2.session);
+            }
+          })();
+          return current;
+        });
+        return true;
+      } catch {
+        setWalletState("unavailable");
+        return false;
+      }
+    },
+    [pushToast]
+  );
+
+  const disconnectWallet = useCallback(() => {
+    setWallet(null);
+    setWalletState("disconnected");
+    setToasts((prev) => [...prev, { id: toastId++, title: "Wallet disconnected", tone: "info" }]);
+  }, []);
+
+  const setSimulate = useCallback((m: SimulateMode) => setSimulateState(m), []);
+  const setSoundOn = useCallback((v: boolean) => setSoundOnState(v), []);
+  const setHapticsOn = useCallback((v: boolean) => setHapticsOnState(v), []);
+
+  const stale = useMemo(() => {
+    if (!snapshot || !live) return false;
+    return Date.now() - snapshot.serverTime > 60_000;
+  }, [snapshot, live]);
+
+  const canDo = useCallback((action: CapabilityAction) => can(action, session?.role ?? "visitor"), [session]);
+
+  const value: AppState = useMemo(
+    () => ({
+      snapshot,
+      loading,
+      loadError,
+      stale,
+      refresh,
+      chain,
+      live,
+      toasts,
+      pushToast,
+      dismissToast,
+      wallet,
+      walletState,
+      wallets,
+      discoverWallets,
+      connectWallet,
+      disconnectWallet,
+      simulate,
+      setSimulate,
+      soundOn,
+      setSoundOn,
+      hapticsOn,
+      setHapticsOn,
+      playTone,
+      buzz,
+      session,
+      refreshSession,
+      setIdentity,
+      signOutSession,
+      can: canDo,
+    }),
+    [
+      snapshot, loading, loadError, stale, refresh, chain, live, toasts, pushToast,
+      dismissToast, wallet, walletState, wallets, discoverWallets, connectWallet,
+      disconnectWallet, simulate, setSimulate, soundOn, setSoundOn, hapticsOn,
+      setHapticsOn, playTone, buzz, session, refreshSession, setIdentity,
+      signOutSession, canDo,
+    ]
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Convenience selectors                                               */
+/* ------------------------------------------------------------------ */
+
+export function useCommitment(id: string | null) {
+  const { snapshot } = useAppState();
+  return useMemo(
+    () => (snapshot && id ? snapshot.commitments.find((c) => c.id === id) ?? null : null),
+    [snapshot, id]
+  );
+}

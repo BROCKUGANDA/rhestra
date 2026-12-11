@@ -1,0 +1,140 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import path from "path";
+import { buildSeed, type SeedState } from "./seed";
+import { ChainSim } from "./chain";
+import { config } from "./config";
+import { KoiosPreprodReader, shouldUseKoiosPreprod } from "./koios";
+import type { ChainState } from "@/lib/protocol/types";
+
+/**
+ * File-backed protocol store.
+ *
+ * The engine mutates an in-memory state object; every mutation ends with a
+ * debounced atomic write to .data/rhestra-state.json so the protocol state
+ * survives process restarts, the same contract a real indexer-backed store
+ * would honor.
+ */
+
+const DATA_DIR = path.join(process.cwd(), ".data");
+const DATA_FILE = path.join(DATA_DIR, "rhestra-state.json");
+
+let state: SeedState | null = null;
+let chain: ChainSim | null = null;
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Live Koios preprod reader (read-only). Null unless config selects it. */
+let koiosReader: KoiosPreprodReader | null = null;
+let lastChainRefreshAt = 0;
+const CHAIN_REFRESH_MS = 20_000;
+
+function getKoiosReader(): KoiosPreprodReader | null {
+  if (!shouldUseKoiosPreprod({ apiKey: config.koiosPreprodKey, chainMode: config.chainMode })) {
+    return null;
+  }
+  koiosReader ??= new KoiosPreprodReader({
+    baseUrl: config.koiosPreprodUrl,
+    apiKey: config.koiosPreprodKey,
+  });
+  return koiosReader;
+}
+
+/**
+ * Refresh the live tip (bounded, cached). Success applies the Koios tip to
+ * ChainSim (snapshot mode becomes "preprod"); failure clears any stale live
+ * tip so the snapshot honestly falls back to mode:"simulated".
+ */
+export async function refreshChain(force = false): Promise<ChainState> {
+  load();
+  const c = chain!;
+  const reader = getKoiosReader();
+  if (!reader) return c.snapshot();
+  const now = Date.now();
+  if (!force && now - lastChainRefreshAt < CHAIN_REFRESH_MS && !reader.isRefreshing) {
+    return c.snapshot();
+  }
+  if (!reader.isRefreshing) lastChainRefreshAt = now;
+  const tip = await reader.refresh();
+  if (tip) c.applyLiveTip(tip);
+  else c.clearLiveTip();
+  return c.snapshot();
+}
+
+/** Kick a background refresh when no live tip (or a stale one) is held. */
+function maybeRefreshChain(): void {
+  if (!getKoiosReader()) return;
+  const c = chain!;
+  if (c.isLive && Date.now() - lastChainRefreshAt < CHAIN_REFRESH_MS) return;
+  void refreshChain().catch(() => {
+    // refreshChain never throws on Koios failure (falls back to simulated);
+    // this guards only against unexpected errors.
+    c.clearLiveTip();
+  });
+}
+
+function load(): SeedState {
+  if (state) return state;
+  if (existsSync(DATA_FILE)) {
+    try {
+      const raw = readFileSync(DATA_FILE, "utf8");
+      const parsed = JSON.parse(raw) as SeedState;
+      // Validate minimally; reseed on structural mismatch.
+      if (parsed?.commitments?.length && parsed?.pools?.length) {
+        state = parsed;
+        chain = new ChainSim({ startedAt: parsed.seededAt });
+        return state;
+      }
+    } catch (err) {
+      // Preserve the corrupt file for forensics instead of silently reseeding over it.
+      try {
+        const backup = `${DATA_FILE}.corrupt-${Date.now()}`;
+        renameSync(DATA_FILE, backup);
+        console.error(`[rhestra:store] corrupt state file backed up to ${backup}: ${String(err).slice(0, 200)}`);
+      } catch {
+        console.error("[rhestra:store] corrupt state file could not be backed up; reseeding");
+      }
+      // fall through to reseed
+    }
+  }
+  mkdirSync(DATA_DIR, { recursive: true });
+  state = buildSeed();
+  chain = new ChainSim({ startedAt: state.seededAt });
+  persistNow();
+  return state;
+}
+
+export function getState(): SeedState {
+  return load();
+}
+
+export function getChain(): ChainSim {
+  load();
+  maybeRefreshChain();
+  return chain!;
+}
+
+/** Schedule an atomic persistence write (coalesced). */
+export function persist(): void {
+  if (writeTimer) return;
+  writeTimer = setTimeout(() => {
+    writeTimer = null;
+    persistNow();
+  }, 120);
+}
+
+function persistNow(): void {
+  if (!state) return;
+  mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${DATA_FILE}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state), "utf8");
+  renameSync(tmp, DATA_FILE);
+}
+
+export function pushEvent(
+  ev: Omit<SeedState["events"][number], "id"> & { id?: string }
+): void {
+  const s = getState();
+  const id = ev.id ?? `PE-${Date.now().toString(36).toUpperCase()}`;
+  s.events.unshift({ ...ev, id });
+  if (s.events.length > 400) s.events.length = 400;
+  persist();
+}

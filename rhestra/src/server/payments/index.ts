@@ -1,0 +1,140 @@
+import { randomUUID } from "crypto";
+import { config } from "@/server/config";
+import { getState, persist, pushEvent } from "@/server/store";
+import { logger } from "@/server/logger";
+import type { PaymentProvider } from "./types";
+import { PaystackProvider } from "./paystack";
+import { SandboxPaymentProvider } from "./sandbox";
+
+/**
+ * Provider selection and plan catalog.
+ *
+ * Plans mirror the monetization architecture: usage-based protocol fees
+ * remain the core revenue; subscriptions fund treasury workspaces, risk
+ * intelligence and developer tooling. Prices are proposals, not validated
+ * willingness to pay.
+ */
+
+const log = logger("payments");
+
+export interface BillingPlan {
+  id: "community" | "professional" | "business" | "institutional";
+  name: string;
+  amountMinor: number;
+  currency: string;
+  interval: "monthly";
+  checkout: boolean;
+  features: string[];
+}
+
+export const PLANS: BillingPlan[] = [
+  {
+    id: "community",
+    name: "Community",
+    amountMinor: 0,
+    currency: "USD",
+    interval: "monthly",
+    checkout: false,
+    features: [
+      "Public markets and basic analytics",
+      "Read-only registries and graphs",
+      "Community support channels",
+    ],
+  },
+  {
+    id: "professional",
+    name: "Professional",
+    amountMinor: 4_900,
+    currency: "USD",
+    interval: "monthly",
+    checkout: true,
+    features: [
+      "Advanced portfolio and commitment tools",
+      "Full Risk Observatory instrumentation",
+      "Scenario simulations and evidence verification",
+      "Developer Gateway API access",
+    ],
+  },
+  {
+    id: "business",
+    name: "Business",
+    amountMinor: 29_900,
+    currency: "USD",
+    interval: "monthly",
+    checkout: true,
+    features: [
+      "Treasury workflows for one organization",
+      "Organizational reporting and settlement calendar",
+      "Priority settlement orchestration",
+      "Webhook integrations with signed deliveries",
+    ],
+  },
+  {
+    id: "institutional",
+    name: "Institutional",
+    amountMinor: 0,
+    currency: "USD",
+    interval: "monthly",
+    checkout: false,
+    features: [
+      "Dedicated liquidity infrastructure",
+      "Custom integrations and SLAs",
+      "Negotiated pricing - contact the protocol team",
+    ],
+  },
+];
+
+export function getPaymentProvider(): PaymentProvider {
+  if (config.paystackSecret) {
+    return new PaystackProvider(config.paystackSecret);
+  }
+  return new SandboxPaymentProvider();
+}
+
+export function paymentProviderInfo() {
+  const provider = getPaymentProvider();
+  return {
+    name: provider.name,
+    mode: provider.mode,
+    supportsWebhook: provider.supportsWebhook,
+    liveKeysConfigured: Boolean(config.paystackSecret),
+  };
+}
+
+/** Marks an invoice paid and activates the org's subscription. Idempotent. */
+export function settleInvoice(reference: string, paidAt = Date.now()): { settled: boolean; alreadyPaid: boolean } {
+  const s = getState();
+  const invoice = s.invoices.find((i) => i.reference === reference);
+  if (!invoice) return { settled: false, alreadyPaid: false };
+  if (invoice.status === "paid") return { settled: true, alreadyPaid: true };
+  invoice.status = "paid";
+  invoice.paidAt = paidAt;
+
+  const existing = s.subscriptions.find((x) => x.orgId === invoice.orgId);
+  const renewsAt = paidAt + 30 * 86_400_000;
+  if (existing) {
+    existing.planId = invoice.planId;
+    existing.status = "active";
+    existing.renewsAt = renewsAt;
+  } else {
+    s.subscriptions.push({
+      id: `SUB-${randomUUID().slice(0, 8).toUpperCase()}`,
+      orgId: invoice.orgId,
+      planId: invoice.planId,
+      status: "active",
+      startedAt: paidAt,
+      renewsAt,
+    });
+  }
+  pushEvent({
+    at: Date.now(),
+    type: "billing.paid",
+    summary: `Subscription payment settled for ${invoice.orgName} (${invoice.planId}).`,
+    severity: "info",
+  });
+  persist();
+  log.info("invoice settled", { reference, orgId: invoice.orgId });
+  return { settled: true, alreadyPaid: false };
+}
+
+export type { PaymentProvider } from "./types";

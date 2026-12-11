@@ -1,0 +1,112 @@
+import { createHash } from "crypto";
+import type { ChainState, ChainTxRef } from "@/lib/protocol/types";
+
+/**
+ * Preprod-shaped chain simulator.
+ *
+ * Mirrors the observable surface of Cardano preprod - slot progression,
+ * epoch length, block cadence, tx fees - so the off-chain product is built
+ * against the exact interfaces a real adapter (Blockfrost, Koios, Yaci)
+ * would expose. Slots advance at 1/s; blocks arrive every 20 slots.
+ */
+const SLOT_MS = 1000;
+const BLOCK_SLOTS = 20;
+const EPOCH_SLOTS = 600;
+
+export interface LiveTip {
+  slot: number;
+  blockHeight: number;
+  epoch: number;
+}
+
+export class ChainSim {
+  private readonly startedAt: number;
+  private readonly baseSlot: number;
+  private readonly baseBlock: number;
+  private _txCount = 0;
+
+
+  /** Last successful live (Koios preprod) tip; null => simulated. */
+  private live: (LiveTip & { fetchedAt: number }) | null = null;
+
+  /** Apply a live tip read. Slot keeps ticking at 1/s between refreshes. */
+  applyLiveTip(tip: LiveTip): void {
+    this.live = { ...tip, fetchedAt: Date.now() };
+  }
+
+  clearLiveTip(): void {
+    this.live = null;
+  }
+
+  get isLive(): boolean {
+    return this.live !== null;
+  }
+  constructor(opts?: { startedAt?: number; baseSlot?: number; baseBlock?: number }) {
+    this.startedAt = opts?.startedAt ?? Date.now();
+    this.baseSlot = opts?.baseSlot ?? 64_800_000;
+    this.baseBlock = opts?.baseBlock ?? 2_914_405;
+  }
+
+  get slot(): number {
+    if (this.live) {
+      return this.live.slot + Math.floor((Date.now() - this.live.fetchedAt) / SLOT_MS);
+    }
+    return this.baseSlot + Math.floor((Date.now() - this.startedAt) / SLOT_MS);
+  }
+
+  get blockHeight(): number {
+    if (this.live) return this.live.blockHeight;
+    return this.baseBlock + Math.floor((Date.now() - this.startedAt) / (SLOT_MS * BLOCK_SLOTS));
+  }
+
+  get epoch(): number {
+    if (this.live) return this.live.epoch;
+    return Math.floor(this.slot / EPOCH_SLOTS);
+  }
+
+  get txCount(): number {
+    return this._txCount;
+  }
+
+  snapshot(): ChainState {
+    return {
+      network: "preprod",
+      mode: this.live ? "preprod" : "simulated",
+      note: this.live
+        ? "Live preprod tip via Koios (read-only). Transaction refs remain locally simulated until a write adapter lands."
+        : "Local preprod-shaped simulation — live Koios reads are not active (no key/mode set, or the last read failed).",
+      slot: this.slot,
+      blockHeight: this.blockHeight,
+      epoch: this.epoch,
+      startedAt: this.startedAt,
+      txCount: this._txCount,
+    };
+  }
+
+  /** Deterministic-looking 64-hex transaction id. */
+  txHash(material: string): string {
+    this._txCount += 1;
+    return createHash("sha256")
+      .update(`${material}:${Date.now()}:${this._txCount}`)
+      .digest("hex");
+  }
+
+  txRef(
+    purpose: ChainTxRef["purpose"],
+    material: string,
+    feeLovelace = 174_833
+  ): ChainTxRef {
+    const txHash = this.txHash(material);
+    const slot = this.slot;
+    return {
+      purpose,
+      txHash,
+      feeLovelace,
+      blockHeight: this.blockHeight,
+      slot,
+      at: Date.now(),
+      // Simulated confirmation after the next block observation.
+      status: "confirmed",
+    };
+  }
+}

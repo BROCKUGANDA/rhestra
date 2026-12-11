@@ -1,0 +1,9 @@
+node_modules
+.next
+.data
+*.log
+next-env.d.ts
+tsconfig.tsbuildinfo
+.env.local
+.env*
+!.env.example

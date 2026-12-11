@@ -8,11 +8,20 @@ dist/
 # Dependencies
 node_modules/
 
-# Environment
+# Environment — no secrets committed, ever (canonical Rhestra policy merged
+# over the scaffold's "root .env is committed" seam: only placeholders in
+# .env.example files ship).
+.env
+!.env.example
 .env.local
-# The off-chain secrets file (MNEMONIC). The root .env is the shared
-# connection seam and is committed.
 off-chain/.env
+
+# Rhestra app (rhestra/)
+.next/
+rhestra/.data/
+*.log
+next-env.d.ts
+tsconfig.tsbuildinfo
 
 # IDE
 .idea/

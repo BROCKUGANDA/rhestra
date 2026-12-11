@@ -1,0 +1,49 @@
+# RHESTRA projection / coordination infrastructure (Phase: infra only).
+#
+# These services are NOT the system of record. The authoritative store
+# remains the JSON state file (.data/rhestra-state.json); Postgres is
+# reserved as the future projection layer (see DATABASE_URL note in
+# rhestra/.env.example) and Redis as future coordination (rate-limit /
+# cache) once projection workers land. Nothing in the app reads either
+# service yet — this file provisions them ahead of that phase.
+#
+# Ports bind to 127.0.0.1 only (internal/local use; never publish publicly).
+# Override credentials via POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+# or a local .env next to this file — the defaults below are dev-only.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rhestra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-rhestra}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - rhestra-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-rhestra} -d $${POSTGRES_DB:-rhestra}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Internal-only coordination cache; data is disposable (AOF off by default).
+    command: ["redis-server", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - rhestra-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  rhestra-postgres-data:
+  rhestra-redis-data:

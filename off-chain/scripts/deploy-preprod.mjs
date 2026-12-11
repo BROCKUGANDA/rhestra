@@ -1,0 +1,200 @@
+// Preprod deployment prep: derive every blueprint validator's script hash /
+// address and print a deployment manifest. DRY-RUN BY DEFAULT — no keys, no
+// network, no writes. Submission happens only when ALL of these hold:
+//   --submit flag
+//   RHSTRA_PREPROD_MNEMONIC (words) OR RHSTRA_PREPROD_WALLET_FILE (JSON
+//     { "mnemonic": [...] } or plain whitespace-separated words)
+//   KOIOS_PREPROD_KEY or DEMETER_KEY / DEMETER_API_KEY
+//   (commitment.spend additionally needs PREPROD_SYSTEM_START_MS +
+//    PREPROD_SLOT_LENGTH_MS to apply its parameters; without them its
+//    manifest entry is the unparameterised code and submit skips it)
+// Deployment = one reference-script UTxO per validator (script published
+// on-chain; spending/minting logic itself is exercised by the builders).
+// The --submit path is UNTESTED on this host (no funded wallet/key exists
+// here by design); the dry-run manifest is the validated surface.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  applyParamsToScript,
+  KoiosProvider,
+  BlockfrostProvider,
+  MeshWallet,
+  TxBuilder,
+  serializePlutusScript,
+  resolvePlutusScriptHash,
+} from "@meshsdk/core";
+
+// Same blueprint resolution as scripts/bundle-blueprint.mjs (the bundle
+// pattern): ../../blueprint/plutus.json relative to this file.
+const here = dirname(fileURLToPath(import.meta.url));
+const blueprintPath = resolve(here, "..", "..", "blueprint", "plutus.json");
+
+const NETWORK_ID = 0; // preprod is a testnet (network id 0)
+const LANGUAGE_VERSION = "V3";
+
+function loadBlueprint() {
+  if (!existsSync(blueprintPath)) {
+    throw new Error(
+      `Blueprint not found at ${blueprintPath}. Build on-chain first: just onchain-build`,
+    );
+  }
+  return JSON.parse(readFileSync(blueprintPath, "utf-8"));
+}
+
+function purposeOf(title) {
+  const last = title.split(".").pop() ?? "";
+  return ["spend", "mint", "withdraw"].includes(last) ? last : "other";
+}
+
+function commitmentParams() {
+  const start = process.env.PREPROD_SYSTEM_START_MS;
+  const len = process.env.PREPROD_SLOT_LENGTH_MS;
+  if (start && len) return [BigInt(start), BigInt(len)];
+  return null;
+}
+
+/** Script code actually deployed for a validator (params applied when known). */
+function deployedCode(validator) {
+  const params = commitmentParams();
+  if (params && validator.title.endsWith("commitment.spend")) {
+    return { code: applyParamsToScript(validator.compiledCode, params), parameterised: true };
+  }
+  return { code: validator.compiledCode, parameterised: false };
+}
+
+function manifestEntry(validator) {
+  const { code, parameterised } = deployedCode(validator);
+  const { address } = serializePlutusScript(
+    { code, version: LANGUAGE_VERSION },
+    undefined,
+    NETWORK_ID,
+  );
+  return {
+    validator: validator.title,
+    purpose: purposeOf(validator.title),
+    parameters: (validator.parameters ?? []).map((p) => p.title),
+    parameterised,
+    scriptHash: resolvePlutusScriptHash(address),
+    scriptAddress: address,
+    compiledCodeBytes: Math.floor(code.length / 2),
+  };
+}
+
+function printManifest(blueprint, entries) {
+  console.log("RHESTRA preprod deployment manifest (dry-run)");
+  console.log(`  blueprint:        ${blueprintPath}`);
+  console.log(`  title:            ${blueprint.preamble?.title ?? "(unknown)"}`);
+  console.log(`  plutusVersion:    ${blueprint.preamble?.plutusVersion ?? "(unknown)"}`);
+  console.log(`  network:          preprod (id ${NETWORK_ID})`);
+  console.log(`  validators:       ${entries.length}`);
+  for (const e of entries) {
+    console.log("");
+    console.log(`  ${e.validator}  [${e.purpose}]`);
+    console.log(`    script hash:    ${e.scriptHash}`);
+    console.log(`    script address: ${e.scriptAddress}`);
+    console.log(
+      `    parameters:     ${e.parameters.length ? e.parameters.join(", ") : "(none)"}` +
+        (e.parameterised ? " (applied from PREPROD_*_MS env)" : " (unparameterised)"),
+    );
+    console.log(`    compiled bytes: ${e.compiledCodeBytes}`);
+  }
+}
+
+function walletWords() {
+  const mnemonic = process.env.RHSTRA_PREPROD_MNEMONIC?.trim();
+  if (mnemonic) return mnemonic.split(/\s+/);
+  const file = process.env.RHSTRA_PREPROD_WALLET_FILE;
+  if (file && existsSync(file)) {
+    const raw = readFileSync(file, "utf-8").trim();
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.mnemonic)) return parsed.mnemonic;
+    } catch {
+      /* plain words file */
+    }
+    return raw.split(/\s+/);
+  }
+  return null;
+}
+
+function providerKey() {
+  return (
+    process.env.KOIOS_PREPROD_KEY?.trim() ||
+    process.env.DEMETER_KEY?.trim() ||
+    process.env.DEMETER_API_KEY?.trim() ||
+    null
+  );
+}
+
+async function submitDeployments(entries, blueprint) {
+  const key = providerKey();
+  const words = walletWords();
+  const provider = process.env.KOIOS_PREPROD_KEY
+    ? new KoiosProvider("preprod", key)
+    : new BlockfrostProvider(
+        `https://${key}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`,
+      );
+  const wallet = new MeshWallet({
+    networkId: NETWORK_ID,
+    fetcher: provider,
+    submitter: provider,
+    key: { type: "mnemonic", words },
+  });
+  await wallet.init();
+  const walletAddress = await wallet.getChangeAddress();
+  console.log(`\nDeploying reference scripts from wallet ${walletAddress.slice(0, 24)}...`);
+
+  const byTitle = new Map(entries.map((e) => [e.validator, e]));
+  for (const validator of blueprint.validators) {
+    const entry = byTitle.get(validator.title);
+    if (!entry || entry.purpose === "other") {
+      console.log(`  skip ${validator.title} (else/other entries carry no code)`);
+      continue;
+    }
+    if (validator.title.endsWith("commitment.spend") && !entry.parameterised) {
+      console.log(
+        `  skip ${validator.title}: needs PREPROD_SYSTEM_START_MS + PREPROD_SLOT_LENGTH_MS`,
+      );
+      continue;
+    }
+    const { code } = deployedCode(validator);
+    const tx = new TxBuilder({ network: "preprod", provider, wallet });
+    tx.txOut(walletAddress, [{ unit: "lovelace", quantity: "2000000" }])
+      .txOutReferenceScript(code, LANGUAGE_VERSION)
+      .changeAddress(walletAddress);
+    const unsigned = await tx.complete();
+    const signed = await wallet.signTx(unsigned);
+    const txHash = await wallet.submitTx(signed);
+    console.log(`  deployed ${validator.title} -> tx ${txHash}`);
+  }
+}
+
+async function main() {
+  const blueprint = loadBlueprint();
+  const entries = blueprint.validators.map(manifestEntry);
+  printManifest(blueprint, entries);
+
+  if (!process.argv.includes("--submit")) {
+    console.log(
+      "\nDry-run only: no keys read for submission, no network writes. " +
+        "Add --submit with RHSTRA_PREPROD_MNEMONIC (or RHSTRA_PREPROD_WALLET_FILE) " +
+        "and KOIOS_PREPROD_KEY or DEMETER_KEY to deploy.",
+    );
+    return;
+  }
+
+  const missing = [];
+  if (!walletWords()) missing.push("RHSTRA_PREPROD_MNEMONIC or RHSTRA_PREPROD_WALLET_FILE");
+  if (!providerKey()) missing.push("KOIOS_PREPROD_KEY or DEMETER_KEY");
+  if (missing.length) {
+    console.error(`\nRefusing to submit: missing ${missing.join(", ")}. Nothing sent.`);
+    process.exit(2);
+  }
+  await submitDeployments(entries, blueprint);
+}
+
+main().catch((err) => {
+  console.error(`deploy-preprod failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

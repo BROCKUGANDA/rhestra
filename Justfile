@@ -49,3 +49,37 @@ clean:
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
+
+# --- Rhestra app (Next.js, ./rhestra) + protocol shortcuts ---
+# Folded in from the canonical Rhestra justfile (IMPLEMENTATION-PLAN Phase 1
+# rule 3): the cardano-init build/test/clean above stay authoritative, so the
+# app's recipes are build-app/test-app; frontend/start/verify keep their
+# canonical names. Dev server: http://localhost:3000
+frontend:
+    cd rhestra && npm run dev
+
+build-app:
+    cd rhestra && npm run build
+
+test-app:
+    cd rhestra && npx vitest run
+
+start:
+    cd rhestra && npm run start
+
+# E2E verification against a running server on :3000 (fresh .data required).
+verify:
+    node scripts/verify_production.mjs
+    node scripts/verify_protocol.mjs
+
+# Build validators and refresh the CIP-57 blueprint at ./blueprint/plutus.json
+onchain-build:
+    cd on-chain && aiken build
+    cp -f on-chain/plutus.json blueprint/plutus.json
+
+onchain-test:
+    cd on-chain && aiken check
+
+# Off-chain MeshJS builders suite (pretest re-bundles ../blueprint/plutus.json)
+offchain-test:
+    cd off-chain && npx vitest run
