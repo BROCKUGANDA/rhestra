@@ -1,6 +1,8 @@
 # RHESTRA — Preprod Deployment Manifest
 
-Status: **BLOCKED — not deployed** (2026-12-10). No transaction was submitted.
+Status: **DEPLOYED to preprod** (2026-12-11, fourth update below). Reference-script
+UTxOs for all three purpose validators are on-chain and the full commitment
+lifecycle settled on-chain. These contracts remain **unaudited**.
 Network: Cardano **preprod** (network id 0, network magic 1). Testnet only;
 no mainnet activity. These contracts remain **unaudited**.
 
@@ -111,3 +113,176 @@ fill in tx hashes + blocks here.
    `PREPROD_SYSTEM_START_MS=1655683200000 PREPROD_SLOT_LENGTH_MS=1000 node scripts/deploy-preprod.mjs --submit`
    from `C:/RHESTRA/off-chain`, then record hashes/blocks above and run the
    lifecycle in `off-chain/E2E-REPORT.md`.
+
+## Update 2026-12-11 — still blocked (see `off-chain/DEPLOY-E2E-REPORT.md`)
+
+Re-hunted credentials across `C:/RHESTRA`, home dirs, `C:/TRACEWARDEN`, and WSL
+user `vader` (names only): still no `KOIOS_PREPROD_KEY`/`DEMETER*`/mnemonic
+anywhere. Generated a fresh preprod wallet in WSL
+(`/home/vader/rhestra-preprod-wallet/`, mode 600, outside any repo):
+`addr_test1qrcqxvd8enz2pcxuc5xlcc6cce37mt76x98c722y5v9y2976pygl6z8hqhnds700tmp46y3rpmz67qk5d2g54mzexntqmanyy6`
+(0 ADA). Official preprod faucet API
+(`faucet.preprod.world.dev.cardano.org/send-money`) rejects keyless requests —
+verbatim `FaucetWebErrorInvalidApiKey` — and the web form needs a human
+reCAPTCHA solve, so funding is owner-only. Deploy gate re-verified: wallet
+file parses; refusal now names only `KOIOS_PREPROD_KEY or DEMETER_KEY`.
+Nothing submitted; E2E not run.
+
+## Update 2026-12-11 (second) — owner-supplied token classified; still blocked
+
+The owner supplied one credential token in-chat (value never recorded in
+this repo, logs, or reports). Shape-only classification (metadata only):
+
+- Single token, **44 characters**, 1 word, no whitespace / `=` / newlines;
+  charset alphanumerics + underscore; carries a `dmtr_` prefix and an
+  `apikey` substring → **Demeter-branded API-key shape**.
+- It is **not** a mnemonic (not multi-word) and **not** a `KEY=VALUE`
+  bundle (no `=` lines). Mapping attempted: provider key only — Koios
+  first, then Demeter, per instructions.
+
+Auth probes (HTTP status codes only; no values printed):
+
+| Provider / method | Result |
+|---|---|
+| Koios preprod, `Authorization: Bearer <token>` (`GET /tip`, `POST /address_info`) | **403** — verbatim `Unauthorized Auth Token, Please verify your token created from https://koios.rest/Profile.html` |
+| Demeter preprod Blockfrost, `project_id` / `dmtr-api-key` / Bearer / `apikey` headers | **401** on both the legacy `*.demeter.run` host and the current `*.dmtr.host` host (WSL egress; Windows host additionally gets 403 even keyless from the current host — WAF noise, not an auth signal) |
+| Demeter subdomain method (`https://<key>.cardano-preprod…`) | TLS certificate hostname mismatch with default verification (underscores in the label); insecure probe also non-200 (401 legacy host) |
+
+Conclusion: the token authenticates **neither** as a Koios preprod key
+**nor** to a Demeter preprod port from this host by any documented method.
+Likely owner-side causes: the Demeter port is on another network
+(mainnet/preview — each port's key belongs to one network), the key was
+revoked/expired, or it was copied incompletely. **Owner must clarify:**
+confirm in the Demeter console that the port's network is **preprod** and
+re-copy the key from that port's page, or supply a genuine
+`KOIOS_PREPROD_KEY` from https://koios.rest/Profile.html. (No mainnet
+endpoint was queried — preprod only.)
+
+Provider-host note (no code change made): the installed
+`@meshsdk/provider` maps `KoiosProvider("preprod", …)` to
+`https://preprod.koios.rest/api/v1` (the reachable host) and also accepts
+an explicit `http…` base URL as first constructor argument, so the Koios
+path needs no host override. The deploy script's Demeter fallback still
+points at the legacy `cardano-preprod.blockfrost-m1.demeter.run` host;
+current Demeter docs use `cardano-preprod.blockfrost-m1.dmtr.host` —
+update that string if the Demeter path is ever used (not changed here:
+deploy is blocked on funds + auth first).
+
+Wallet/balance (public): the generated wallet in
+`/home/vader/rhestra-preprod-wallet/` (files mode 600, re-verified)
+`addr_test1qrcqxvd8enz2pcxuc5xlcc6cce37mt76x98c722y5v9y2976pygl6z8hqhnds700tmp46y3rpmz67qk5d2g54mzexntqmanyy6`
+was re-queried keyless via Koios preprod `POST /api/v1/address_info`
+(`{"_addresses":[…]}`, HTTP 200) → `[]` = **0 ADA**. Because the supplied
+secret is a provider token only (not a mnemonic), there is no second
+candidate deployer address.
+
+**Blocker is unchanged and precise:** (1) deployer balance 0 ADA (< the
+~10 ADA minimum to even attempt deployment), and (2) no provider key that
+the deployed script can authenticate with. Exact funding instruction:
+send **≥ 25 test ADA** (3 × 2 ADA reference UTxOs + fees, ~10 ADA
+lifecycle, collateral/headroom) to
+`addr_test1qrcqxvd8enz2pcxuc5xlcc6cce37mt76x98c722y5v9y2976pygl6z8hqhnds700tmp46y3rpmz67qk5d2g54mzexntqmanyy6`
+via https://docs.cardano.org/cardano-testnets/tools/faucet (preprod →
+receive test ada → human CAPTCHA; issued faucet API key if one exists) or
+a transfer from an already-funded preprod wallet. Nothing was submitted;
+test-ADA spend 0.
+
+## Update 2026-12-11 (third) — new credential placeholder unresolved; wallet now funded; still not deployed
+
+**Result: placeholder unresolved — STOPPED before any auth probe, deploy, or
+E2E.** The new Demeter credential was passed to this agent as the literal
+placeholder token `$$SEC2$$`, intended to be substituted by the harness at
+tool execution. It was not substituted: a shape-only check whose output is
+metadata only (length/word-count/class flags, never the value) was run
+twice — once via a local Python cell and once via shell Python with the
+placeholder assigned to a process-only environment variable — and in both
+cases the literal placeholder text reached the interpreter unchanged. Per
+the assignment's own stop rule, no guess, reconstruction, or probe with a
+placeholder value was attempted. **No shape class can be reported** (length,
+prefix, and word count are all unknown until the real value is delivered),
+no Demeter/Koios auth probe was run with this credential, and the
+preprod-vs-mainnet network comparison therefore could not be performed.
+No credential value (or substring) appears in this repo, its logs, or its
+reports.
+
+Director action required: re-issue the credential through a channel that
+actually reaches the runner's process environment — e.g. exported by the
+director in the shell that launches the deploy, or a mode-600 file outside
+the repo whose path (not contents) is given to the operator — then re-run
+this verification from step 1 (shape-only metadata → Demeter preprod auth
+probes vs the Koios preprod tip → balance gate → deploy → E2E).
+
+Public checks that do not need the credential (run this session):
+
+| Check | Result |
+|---|---|
+| Koios preprod tip, keyless `GET https://preprod.koios.rest/api/v1/tip` | HTTP 200 — epoch 330, abs_slot 141305430, block 5516403, block_time 1796988630 (reference values only; no Demeter value to compare until the credential arrives) |
+| Deployer wallet balance, keyless Koios `POST /api/v1/address_info` for `addr_test1qrcqxvd8enz2pcxuc5xlcc6cce37mt76x98c722y5v9y2976pygl6z8hqhnds700tmp46y3rpmz67qk5d2g54mzexntqmanyy6` | HTTP 200, 1 row — **balance 10000000000 lovelace = 10,000 ADA** (previously 0 ADA; the funding blocker is now resolved) |
+
+Because step 1 (credential shape + preprod authentication) could not pass,
+the conditional step-3 code change (Demeter host `demeter.run` → `dmtr.host`
+in `deploy-preprod.mjs:136`) was **not** made: it is gated on a verified
+preprod-authenticating key, and changing it blind would only move the
+failure. The Koios route in the script is untouched. **No transaction was
+submitted; test-ADA spend 0; E2E steps 0–7 not attempted** (step 0 now
+passes on funds but still fails on the undelivered credential).
+
+**Remaining blocker (sole, precise):** credential delivery. The wallet is
+funded (10,000 ADA ≥ the ~10 ADA deploy gate and the ≤15 ADA E2E bound);
+once the real preprod credential reaches the process environment and
+authenticates against `cardano-preprod.blockfrost-m1.dmtr.host` with epoch/
+slot values matching the Koios preprod tip above, the deploy command in
+the unblock checklist below and the E2E lifecycle in
+`off-chain/E2E-REPORT.md` can run unchanged.
+
+## Update 2026-12-11 (fourth) — credential authenticated (candidate A); DEPLOYED; lifecycle settled
+
+Credential handling (values never printed/recorded): candidate A (full
+token) written to `/home/vader/rhestra-preprod-wallet/demeter.key` (mode
+600, outside any repo); candidate B (suffix after the word "blockfrost")
+tried second. **Candidate A authenticated** via the Demeter-documented
+Mesh route — key as first host label,
+`https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`
+(Mesh `BlockfrostProvider` base-URL form sends no key header; Demeter
+docs name Mesh explicitly for this pattern) — verified by fetching the
+deployer UTxOs (1 UTxO, the faucet output). `project_id` and
+`dmtr-api-key` header probes via curl returned 401 for both candidates,
+and curl subdomain probes returned 000 (connection/TLS), while the same
+subdomain route through Mesh/axios succeeds — curl-specific, not an auth
+signal. Koios preprod tip at probe time: epoch 330, abs_slot 141305635,
+block 5516412 (the Demeter-served UTxO set matches the Koios-funded
+preprod wallet, confirming the preprod port). Deployer balance re-verified
+via Koios: 10000000000 lovelace = **10,000 ADA**.
+
+Script changes made in `off-chain/scripts/deploy-preprod.mjs` (only file
+changed): Demeter host `demeter.run` → `dmtr.host` (verified pattern
+above), and the stale Mesh v1 fluent builder calls (`tx.txOut…`, which
+throw `tx.txOut is not a function` on Mesh 2.0.1) replaced with the v2
+parts API the commitment builders already use
+(`builder.build([output({…, scriptRef})], {payer})`); reference outputs
+let the builder size min-UTxO (commitment script needs 43,772,360
+lovelace, not 2 ADA). Koios route untouched.
+
+Deployed reference-script UTxOs (deployer wallet, verified via Koios
+`tx_info`):
+
+| Validator | Script hash | Script address | Tx hash | Block |
+|---|---|---|---|---|
+| `commitment.commitment.spend` (parameterised) | `eb354e6c…57bb3c3` | `addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d` | `9ad58e4848369ff0ea76b80bf06f992c64f5db3358cc3726ce39874eb25b3714` | 5516429 |
+| `giftcard.gift_card.mint` (raw) | `a8df9ca1…4d85b` | `addr_test1wz5dl89p0zyc8k8tj6mftxeg74jd9sg96angd79geu3askc70zz9s` | `57758023ecfc07edee3d1f5ff29a3a59b697b96ac1a057fa7738927443c4dc48` | 5516432 |
+| `giftcard.redeem.spend` (raw) | `384477cc…00bad793` | `addr_test1wquyga7vu2d0n2zr45e2uu85yslcr6mr8yrw4vapqzad0ycae9vag` | `a9b155b5764c2561889c2f9e88465f616ef6d68628a8c87205ff84cbe910ca1d` | 5516434 |
+
+Sequential deploys in one process hit Demeter's shared-cache freshness
+(docs: address responses cached up to ~20s): the second build selected
+the just-spent faucet UTxO and the ledger refused it; fresh-process
+rebuilds succeeded. Deployer balance after all activity below:
+9915906449 lovelace.
+
+Full lifecycle E2E: **settled on-chain** — see `off-chain/E2E-REPORT.md`
+§9 (run 3: create → publish → fund → complete → prepare → execute;
+execute-settle tx `fad1dd0f…c748ff`, block 5516537, paying principal
+4+6 ADA, yield 1+1.5 ADA, collateral return 5 ADA). Runs 1–2 reached
+Settling and stopped at the builder's min-UTxO payout guard (fee/yield
+lines below 1 ADA at 10 ADA scale); those two commitments (15 ADA each)
+remain locked at the script address in Settling state — disclosed in
+E2E-REPORT §9. No validator logic changed. Contracts remain **unaudited**.

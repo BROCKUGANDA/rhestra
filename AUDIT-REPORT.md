@@ -213,3 +213,63 @@ Validators/builders remain **unaudited**; still no GitHub remote; the §3
 first-commit/cardano-init compliance gap remains unaddressed. Unblock =
 supply `KOIOS_PREPROD_KEY`/`DEMETER_KEY` + faucet-funded
 `RHSTRA_PREPROD_MNEMONIC` wallet (≥ ~25 ADA), then re-run `--submit`.
+
+### Activation attempt 2 — 2026-12-11 (owner token rejected; wallet unfunded)
+
+Owner supplied a single provider token in-chat (shape only: 44-char
+single token with `dmtr_`/`apikey` markers — Demeter-branded, not a
+mnemonic/`KEY=VALUE`; value never recorded). Probes: Koios preprod
+Bearer → 403 `Unauthorized Auth Token…`; Demeter preprod Blockfrost by
+all documented header/subdomain methods → 401. Generated deployer wallet
+re-queried keyless via Koios → 0 ADA. **Still not deployed; no
+transaction submitted; E2E lifecycle not run.** Installed Mesh
+`KoiosProvider("preprod")` already targets the reachable
+`preprod.koios.rest` host (no code change); the script's Demeter fallback
+host is legacy (`demeter.run` vs current `dmtr.host`) — noted, not
+changed, since funds/auth block first. No validator/builder logic
+changed; no secrets in any report. Unblock: ≥ 25 test ADA to
+`addr_test1qrc…manyy6` (see `DEPLOYMENT.md`) + a preprod-authenticating
+provider key (owner to confirm Demeter port network/preprod re-copy or
+supply a Koios key). Details: `DEPLOYMENT.md`, `off-chain/E2E-REPORT.md` §7.
+
+### Activation attempt 3 — 2026-12-11 (credential placeholder unresolved; wallet funded)
+
+Replacement Demeter credential was delivered to the verifying agent only
+as the literal placeholder `$$SEC2$$`; in both the Python-cell and
+shell-process-env channels the placeholder reached the interpreter
+unsubstituted. Per the stop rule: **no shape classification, no auth
+probe, no deploy, no E2E** for this credential — shape class unknown, no
+values printed or recorded anywhere. Public keyless re-checks this
+session: Koios preprod tip HTTP 200 (epoch 330, abs_slot 141305430,
+block 5516403); deployer wallet `address_info` HTTP 200 → balance
+10000000000 lovelace = **10,000 ADA** (funding blocker from attempt 2 is
+resolved). The conditional `demeter.run` → `dmtr.host` deploy-script host
+change was not made (gated on a verified preprod-authenticating key).
+**Still not deployed; spend 0.** Sole remaining blocker: director must
+re-issue the credential into the runner's actual process environment (or
+a mode-600 file outside the repo), then re-run verification → deploy →
+E2E. Details: `DEPLOYMENT.md` "Update 2026-12-11 (third)",
+`off-chain/E2E-REPORT.md` §8. Validators remain unaudited.
+
+### Activation attempt 4 — 2026-12-11 (credential authenticated; DEPLOYED; lifecycle settled)
+
+Owner re-supplied the Demeter credential in-chat (candidates A/B
+parse); written to a mode-600 WSL file outside the repo, values never
+printed. **Candidate A authenticated** to the preprod Blockfrost port
+via the Demeter-documented Mesh route (key as host label on
+`cardano-preprod.blockfrost-m1.dmtr.host`; Mesh `BlockfrostProvider`
+base-URL form), confirmed against Koios preprod tip/address data.
+All three reference scripts deployed (commitment.spend block 5516429,
+giftcard.mint 5516432, giftcard.redeem.spend 5516434 — full hashes in
+`DEPLOYMENT.md`), and the full commitment lifecycle settled on-chain
+(execute-settle `fad1dd0f…c748ff`, block 5516537; principal/yield/
+collateral payouts verified via Koios `tx_info`). Two earlier E2E
+attempts remain locked in Settling (15 ADA each) because their
+fee/yield payout lines fall below ledger min-UTxO — builder correctly
+refused to build; recovery needs a director decision (builder or
+validator change), not attempted here. No validator logic changed;
+only the deploy script's host string and stale Mesh v1 builder calls
+were aligned to the installed Mesh 2.0.1 API. **Contracts and builders
+remain unaudited** — this addendum records deployment/lifecycle facts
+only and is not a security audit. Details: `DEPLOYMENT.md` "Update
+2026-12-11 (fourth)", `off-chain/E2E-REPORT.md` §9.

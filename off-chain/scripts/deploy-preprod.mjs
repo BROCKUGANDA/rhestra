@@ -21,6 +21,7 @@ import {
   BlockfrostProvider,
   MeshWallet,
   TxBuilder,
+  output,
   serializePlutusScript,
   resolvePlutusScriptHash,
 } from "@meshsdk/core";
@@ -133,7 +134,7 @@ async function submitDeployments(entries, blueprint) {
   const provider = process.env.KOIOS_PREPROD_KEY
     ? new KoiosProvider("preprod", key)
     : new BlockfrostProvider(
-        `https://${key}.cardano-preprod.blockfrost-m1.demeter.run/api/v0`,
+        `https://${key}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
       );
   const wallet = new MeshWallet({
     networkId: NETWORK_ID,
@@ -159,14 +160,20 @@ async function submitDeployments(entries, blueprint) {
       continue;
     }
     const { code } = deployedCode(validator);
-    const tx = new TxBuilder({ network: "preprod", provider, wallet });
-    tx.txOut(walletAddress, [{ unit: "lovelace", quantity: "2000000" }])
-      .txOutReferenceScript(code, LANGUAGE_VERSION)
-      .changeAddress(walletAddress);
-    const unsigned = await tx.complete();
-    const signed = await wallet.signTx(unsigned);
-    const txHash = await wallet.submitTx(signed);
-    console.log(`  deployed ${validator.title} -> tx ${txHash}`);
+    const builder = new TxBuilder({ network: "preprod", provider });
+    const built = await builder.build(
+      [
+        output({
+          address: walletAddress,
+          value: {},
+          scriptRef: { code, version: LANGUAGE_VERSION },
+        }),
+      ],
+      { payer: wallet },
+    );
+    await built.sign();
+    await built.submit();
+    console.log(`  deployed ${validator.title} -> tx ${built.txHash}`);
   }
 }
 

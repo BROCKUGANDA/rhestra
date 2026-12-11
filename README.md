@@ -11,14 +11,18 @@ three wired-together layers: **Aiken validators** (`on-chain/`, Plutus v3),
 protocol engine is the off-chain projection of the same lifecycle. A Yaci
 DevKit devnet (`devnet/`) runs the generated end-to-end smoke test locally.
 
-> **Status, stated plainly:** the validators and builders are **unaudited**
-> (no audit is claimed, for Rhestra or for any library contract it may
-> compose). **No validator has been deployed to preprod** — see
-> [DEPLOYMENT.md](DEPLOYMENT.md) for the exact blockers and required owner
-> inputs. Until deployment, the app labels its chain honestly: it runs in
-> `simulated` mode unless a Koios preprod key / `RHESTRA_CHAIN_MODE=preprod`
-> selects the live-read adapter, and a failed live read is never presented
-> as live data. There is **no public demo URL**; run it locally (below).
+> **Status, stated plainly:** reference scripts are **deployed to Cardano
+> preprod** (2026-12-11; tx hashes/blocks/script addresses in
+> [DEPLOYMENT.md](DEPLOYMENT.md)) and a full commitment lifecycle **settled
+> on-chain** (execute-settle block 5516537). Two earlier E2E commitments
+> (15 ADA each) **remain locked in Settling** — min-UTxO payout guard;
+> disclosed in [off-chain/E2E-REPORT.md](off-chain/E2E-REPORT.md) §9, not
+> hidden. The frontend is live at
+> [rhestra.aiazimara.com](https://rhestra.aiazimara.com). Validators and
+> builders remain **unaudited** — a settled preprod run demonstrates
+> behavior, not safety; no audit is claimed. The app still labels its chain
+> honestly (`simulated` unless a Koios preprod key /
+> `RHESTRA_CHAIN_MODE=preprod` selects the live-read adapter).
 
 ## Architecture
 
@@ -44,8 +48,8 @@ flowchart TB
     ENG -.->|"off-chain projection of<br/>the same lifecycle"| CB
     CB -->|"build + submit txs"| W{"Wallet (CIP-30)"}
     DEV["devnet/ — Yaci DevKit<br/>local chain + faucet"] -.->|"INDEXER_URL"| CB
-    ENG -.->|"mode: simulated today;<br/>Koios preprod adapter"| CHAIN[("Cardano preprod<br/>NOT deployed yet")]
-    VAL -.->|"reference scripts pending<br/>deployment — DEPLOYMENT.md"| CHAIN
+    ENG -.->|"mode: simulated unless<br/>Koios preprod adapter"| CHAIN[("Cardano preprod<br/>DEPLOYED 2026-12-11")]
+    VAL -.->|"reference scripts live<br/>(blocks 5516429–5516434)"| CHAIN
 ```
 
 ## Quickstart
@@ -116,14 +120,29 @@ rhestra-final/
 
 ## Contracts / script manifest
 
-**Preprod status: NOT deployed.** No script addresses or policy IDs exist to
-list — [DEPLOYMENT.md](DEPLOYMENT.md) is the manifest of record: it documents
-the credential gate (verified live: `--submit` refuses with exit 2 and sends
-nothing), the resolved genesis-parameter trap
-(`PREPROD_SYSTEM_START_MS=1655683200000`, `PREPROD_SLOT_LENGTH_MS=1000`), and
-the exact owner inputs required (Koios/Demeter key + faucet-funded wallet
-≥ ~25 ADA). Do not cite any Rhestra script address as deployed until that
-file records transaction hashes.
+**Preprod status: DEPLOYED (2026-12-11).** [DEPLOYMENT.md](DEPLOYMENT.md)
+("Update 2026-12-11 (fourth)") is the manifest of record. Deployed
+reference scripts (deployer wallet, verified via Koios `tx_info`):
+
+| Validator | Script hash | Script address | Tx hash | Block |
+|---|---|---|---|---|
+| `commitment.commitment.spend` (parameterised) | `eb354e6c…57bb3c3` | `addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d` | `9ad58e4848369ff0ea76b80bf06f992c64f5db3358cc3726ce39874eb25b3714` | 5516429 |
+| `giftcard.gift_card.mint` (raw) | `a8df9ca1…4d85b` | `addr_test1wz5dl89p0zyc8k8tj6mftxeg74jd9sg96angd79geu3askc70zz9s` | `57758023ecfc07edee3d1f5ff29a3a59b697b96ac1a057fa7738927443c4dc48` | 5516432 |
+| `giftcard.redeem.spend` (raw) | `384477cc…00bad793` | `addr_test1wquyga7vu2d0n2zr45e2uu85yslcr6mr8yrw4vapqzad0ycae9vag` | `a9b155b5764c2561889c2f9e88465f616ef6d68628a8c87205ff84cbe910ca1d` | 5516434 |
+
+Full lifecycle settled on-chain (run 3: execute-settle
+`fad1dd0f30d1635ba6bed685020c63a68c3acfc1f9072b091417c42a78c748ff`,
+block 5516537; principal 4+6 ADA, yield 1+1.5 ADA, collateral 5 ADA —
+E2E-REPORT §9). **Disclosure:** E2E runs 1–2 (15 ADA each) remain locked
+in `Settling` at the script address — their fee/yield payout lines fell
+below ledger min-UTxO and the builder correctly refused; recovery needs a
+director decision (builder/validator change), not attempted. Script
+fixes that unblocked deployment (deploy script only, no validator logic
+changed): Demeter host `demeter.run` → `dmtr.host`
+(`<key>.cardano-preprod.blockfrost-m1.dmtr.host`) and stale Mesh v1 fluent
+builder calls replaced with the Mesh 2.0.1 v2 parts API. Genesis params
+applied: `PREPROD_SYSTEM_START_MS=1655683200000`,
+`PREPROD_SLOT_LENGTH_MS=1000`. Contracts remain **unaudited**.
 
 Blueprint validators (from `blueprint/plutus.json`, sha256 `d11f269a…`):
 
@@ -134,9 +153,10 @@ Blueprint validators (from `blueprint/plutus.json`, sha256 `d11f269a…`):
 | `giftcard.gift_card.mint` / `.else` | mint | cardano-init scaffold sample (retained) |
 | `giftcard.redeem.spend` / `.else` | spend | cardano-init scaffold sample (retained) |
 
-Dry-run deployment (no keys, writes nothing) is available today:
-`node off-chain/scripts/deploy-preprod.mjs` prints the 6-entry manifest with
-derived script hashes.
+Re-running the deploy script is credential-gated and idempotent-safe by
+process: `node off-chain/scripts/deploy-preprod.mjs` prints the manifest
+dry-run (writes nothing); `--submit` requires the owner key + funded
+wallet (see DEPLOYMENT.md).
 
 ## Test evidence
 
@@ -190,20 +210,24 @@ the on-chain datum (fee fields are part of `CommitmentDatum`):
    settlement orchestration, signed webhooks) · Institutional **negotiated**
    (dedicated liquidity, SLAs).
 
-Honest profitability note: the protocol is **pre-revenue and not deployed**;
-prices are proposals, not validated willingness-to-pay (code comment in
-`payments/index.ts`). Near-term costs are minimal (testnet ADA from the
-faucet/free tiers; a single small VPS for the app), so the model turns
-cash-positive at the first paid Business/Institutional subscription — but no
-revenue is claimed today.
+Honest profitability note: deployed to **preprod testnet only** and
+**pre-revenue** — no mainnet revenue exists yet; prices are proposals,
+not validated willingness-to-pay (code comment in `payments/index.ts`).
+Near-term costs are minimal (testnet ADA; a single small VPS — the app is
+live at rhestra.aiazimara.com), so the model turns cash-positive at the
+first paid Business/Institutional subscription once mainnet deployment
+is decided.
 
 ## Deployment
 
-- **Chain contracts:** not deployed. Follow [DEPLOYMENT.md](DEPLOYMENT.md);
-  when the owner supplies the Koios/Demeter key + funded wallet, the gated
-  `node off-chain/scripts/deploy-preprod.mjs --submit` path deploys reference
-  scripts and records addresses/tx hashes there.
-- **Frontend (VPS):** `.github/workflows/deploy.yml` deploys **only** on a
+- **Chain contracts: DEPLOYED to preprod** 2026-12-11 (reference scripts,
+  blocks 5516429/5516432/5516434; lifecycle settled block 5516537) —
+  see the manifest table above and [DEPLOYMENT.md](DEPLOYMENT.md).
+  Runs 1–2 remain locked in Settling (disclosed there + E2E-REPORT §9).
+- **Frontend:** live at [rhestra.aiazimara.com](https://rhestra.aiazimara.com)
+  (VPS compose + edge; canonical `docs/DOMAIN-DEPLOYMENT.md`). The
+  GitHub self-hosted workflow below is the reproducible redeploy path.
+- **Frontend (VPS) workflow:** `.github/workflows/deploy.yml` deploys **only** on a
   self-hosted runner bearing labels `[self-hosted, linux, rhestra]` (never
   GitHub-hosted), only on `workflow_dispatch` (type `DEPLOY`) or `v*` tags,
   behind the protected `production` environment. It builds the app, rsyncs to
