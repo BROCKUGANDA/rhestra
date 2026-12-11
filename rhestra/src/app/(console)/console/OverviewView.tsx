@@ -105,39 +105,46 @@ function CommitmentRow({
   return (
     <button
       onClick={() => onSelect(c.id)}
-      className="group grid w-full grid-cols-[1fr_auto] items-center gap-4 rounded-card border border-hairline/70 bg-alloy/20 px-4 py-3 text-left transition-all duration-micro hover:border-violet-singularity/35 hover:bg-alloy/45 md:grid-cols-[2fr_1fr_1fr_auto]"
+      className="group flex min-h-[118px] w-full flex-col gap-2.5 rounded-card border border-hairline/70 bg-alloy/20 px-4 py-3 text-left transition-all duration-micro hover:border-violet-singularity/35 hover:bg-alloy/45"
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="num text-2xs text-mist">{c.id}</span>
-          <Badge tone={meta.tone}>{meta.label}</Badge>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="num shrink-0 whitespace-nowrap text-2xs text-mist">{c.id}</span>
+            <Badge tone={meta.tone} className="shrink-0 whitespace-nowrap">{meta.label}</Badge>
+          </div>
+          <div className="mt-1 min-w-0 truncate text-[13px] font-medium text-porcelain" title={c.title}>
+            {c.title}
+          </div>
+          <div className="mt-0.5 line-clamp-2 text-xs leading-tight text-mist" title={c.orgName}>
+            {c.orgName}
+          </div>
         </div>
-        <div className="mt-1 truncate text-[13px] font-medium text-porcelain">{c.title}</div>
-        <div className="mt-0.5 text-xs text-mist">{c.orgName}</div>
+        <div className="min-w-[84px] shrink-0 text-right">
+          <div className="num whitespace-nowrap text-[13px] text-porcelain">
+            {formatAsset(c.targetAmount, c.asset, { compact: true })}
+          </div>
+          <div className="label-micro mt-0.5">target</div>
+        </div>
       </div>
-      <div className="hidden md:block">
-        <div className="num text-[13px] text-porcelain">{formatAsset(c.targetAmount, c.asset, { compact: true })}</div>
-        <div className="label-micro mt-0.5">target</div>
-      </div>
-      <div className="hidden md:block">
-        <div className="num text-[13px] text-porcelain">{pct.toFixed(0)}%</div>
-        <div className="mt-1 h-[5px] w-24 overflow-hidden rounded-full bg-obsidian/70">
+      <div className="mt-auto flex items-center gap-3">
+        <span className="num w-10 shrink-0 text-[13px] text-porcelain">{pct.toFixed(0)}%</span>
+        <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-obsidian/70">
           <div
             className="h-full rounded-full bg-gradient-to-r from-violet-singularity to-ion"
-            style={{ width: `${pct}%` }}
+            style={{ width: pct + "%" }}
           />
         </div>
-      </div>
-      <div className="text-right">
-        <div className={`num text-[13px] ${matureDays < 5 && c.status !== "settled" ? "text-solar" : "text-mist"}`}>
-          {matureDays >= 0 ? `${matureDays}d` : `${-matureDays}d late`}
+        <div className="flex shrink-0 items-baseline gap-1.5">
+          <span className={"num whitespace-nowrap text-[13px] " + (matureDays < 5 && c.status !== "settled" ? "text-solar" : "text-mist")}>
+            {matureDays >= 0 ? matureDays + "d" : -matureDays + "d late"}
+          </span>
+          <span className="label-micro">maturity</span>
         </div>
-        <div className="label-micro mt-0.5">maturity</div>
       </div>
     </button>
   );
 }
-
 /* ---------------- Page ---------------- */
 
 export function OverviewView() {
@@ -199,8 +206,8 @@ export function OverviewView() {
             </div>
 
             {/* Graph + pulse */}
-            <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-              <Panel padding={false} className="overflow-hidden">
+            <div className="grid items-stretch gap-5 lg:grid-cols-[1.6fr_1fr]">
+              <Panel padding={false} className="flex h-full flex-col overflow-hidden">
                 <div className="border-b border-hairline px-5 py-3.5">
                   <SectionHeading
                     title="Commitment graph"
@@ -212,7 +219,7 @@ export function OverviewView() {
                     }
                   />
                 </div>
-                <div className="h-[360px]">
+                <div className="relative min-h-[420px] w-full flex-1">
                   <GraphCanvas
                     commitments={s.commitments}
                     pools={s.pools}

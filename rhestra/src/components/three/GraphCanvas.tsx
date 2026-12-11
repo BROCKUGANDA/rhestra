@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { Commitment, Pool } from "@/lib/protocol/types";
@@ -44,16 +44,16 @@ function layout(commitments: Commitment[]): { nodes: NodeSpec[]; center: [number
   const archived = commitments.filter((c) => ["settled", "refunded"].includes(c.status));
   const nodes: NodeSpec[] = [];
   const golden = Math.PI * (3 - Math.sqrt(5));
-  const R = 7.5;
+  const R = 5;
   live.forEach((c, i) => {
-    const y = -4.2 + (i / Math.max(1, live.length - 1)) * 8.4;
-    const r = 5.4 + 2.6 * Math.abs(Math.sin(i * 1.7));
+    const y = -8.2 + (i / Math.max(1, live.length - 1)) * 16.4;
+    const r = 3.9 + 1.7 * Math.abs(Math.sin(i * 1.7));
     const a = i * golden * 2.1;
     nodes.push({ commitment: c, position: [Math.cos(a) * r, y, Math.sin(a) * r] });
   });
   archived.forEach((c, i) => {
     const a = (i / Math.max(1, archived.length)) * Math.PI * 2 + 1.3;
-    nodes.push({ commitment: c, position: [Math.cos(a) * (R + 1.6), -1.2 + (i % 3) * 1.2, Math.sin(a) * (R + 1.6)] });
+    nodes.push({ commitment: c, position: [Math.cos(a) * (R + 1.6), -5.2 + (i % 3) * 5.2, Math.sin(a) * (R + 1.6)] });
   });
   return { nodes, center: [0, 0, 0] };
 }
@@ -211,6 +211,41 @@ function PoolOrb({
   );
 }
 
+/**
+ * Frames the graph to the *actual* canvas aspect on mount/resize.
+ * The graph is laid out as a tall tower (live nodes span y ±8.2 over a
+ * ~5.6 horizontal radius; pools orbit at radius <= 8.2) so its projected
+ * extents are ~±9.0 wide / ±10.6 tall at the target plane — near-square,
+ * which fills both dimensions of the tall overview panel instead of
+ * leaving empty bands above/below a wide disc. Distance is the larger of
+ * the width/height fits (92% fill; remainder is margin so nothing sits on
+ * the edge). Direction is preserved so user orbiting / autoRotate azimuth
+ * is not reset on resize — only the radius changes. Pool orbs orbit well
+ * inside the computed distance, so a front-passing orb is not magnified
+ * into a clipped dome at the frame edge.
+ */
+function ResponsiveCamera() {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  useEffect(() => {
+    const perspective = camera as THREE.PerspectiveCamera;
+    const fov = perspective.fov ?? 42;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const aspect = size.width / Math.max(1, size.height);
+    const dForHeight = 10.6 / 0.92 / tanHalf;
+    const dForWidth = 9 / 0.92 / (tanHalf * aspect);
+    const distance = THREE.MathUtils.clamp(Math.max(dForHeight, dForWidth), 24, 120);
+    const dir =
+      camera.position.lengthSq() > 0.01
+        ? camera.position.clone().normalize()
+        : new THREE.Vector3(1, 0.82, 1).normalize();
+    camera.position.copy(dir.multiplyScalar(distance));
+    camera.lookAt(0, 0, 0);
+    perspective.updateProjectionMatrix();
+  }, [camera, size.width, size.height]);
+  return null;
+}
+
 function Scene({
   commitments,
   pools,
@@ -292,20 +327,21 @@ function Scene({
       )}
 
       {pools.map((p, i) => (
-        <PoolOrb key={p.id} pool={p} angle={(i / Math.max(1, pools.length)) * Math.PI * 2} radius={11 + i * 1.4} />
+        <PoolOrb key={p.id} pool={p} angle={(i / Math.max(1, pools.length)) * Math.PI * 2} radius={6.8 + i * 0.7} />
       ))}
 
       {settling.map((c) => {
         const target = positionOf.get(c.id);
         if (!target) return null;
-        const from: [number, number, number] = [Math.cos(0.8) * 12, 0.6, Math.sin(0.8) * 12];
+        const from: [number, number, number] = [Math.cos(0.8) * 7.8, 0.6, Math.sin(0.8) * 7.8];
         return <SettlementFlow key={c.id} from={from} to={target} color="#FFB86B" />;
       })}
 
+      <ResponsiveCamera />
       <OrbitControls
         enablePan={false}
         minDistance={7}
-        maxDistance={30}
+        maxDistance={125}
         autoRotate
         autoRotateSpeed={0.5}
         maxPolarAngle={Math.PI * 0.92}
@@ -329,19 +365,21 @@ export default function GraphCanvas({
   onHover: (c: Commitment | null, screen: { x: number; y: number } | null) => void;
 }) {
   return (
-    <Canvas
-      camera={{ position: [14, 6, 14], fov: 42 }}
-      dpr={[1, 1.75]}
-      gl={{ antialias: true, alpha: false }}
-      onPointerMissed={() => onSelect(null)}
-    >
-      <Scene
-        commitments={commitments}
-        pools={pools}
-        selectedId={selectedId}
-        onSelect={onSelect}
-        onHover={onHover}
-      />
-    </Canvas>
+    <div className="relative h-full w-full min-h-0">
+      <Canvas
+        camera={{ position: [16, 13, 16], fov: 42 }}
+        dpr={[1, 1.75]}
+        gl={{ antialias: true, alpha: false }}
+        onPointerMissed={() => onSelect(null)}
+      >
+        <Scene
+          commitments={commitments}
+          pools={pools}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          onHover={onHover}
+        />
+      </Canvas>
+    </div>
   );
 }
