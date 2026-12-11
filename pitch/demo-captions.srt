@@ -1,0 +1,76 @@
+1
+00:00:05,000 --> 00:00:20,800
+RHESTRA - commitment-native finance on Cardano (preprod ·
+simulated in-app)
+
+2
+00:00:20,800 --> 00:00:26,000
+Commitment Studio: define an obligation - type, terms,
+collateral, evidence
+
+3
+00:00:26,000 --> 00:00:32,230
+Terms: title and target amount (68,000 ADA)
+
+4
+00:00:32,230 --> 00:00:41,619
+Timing window and 110% collateral - the obligation is over-
+collateralised by design
+
+5
+00:00:41,619 --> 00:00:47,929
+Evidence: upload proves the document hash before anything is
+published
+
+6
+00:00:47,929 --> 00:01:00,439
+Dependencies, then simulate the deterministic settlement
+waterfall
+
+7
+00:01:00,439 --> 00:01:10,829
+Review, then create the draft commitment on the protocol engine
+
+8
+00:01:10,829 --> 00:01:20,180
+Connect the simulated CIP-30 wallet (labelled simulated in the
+UI)
+
+9
+00:01:20,180 --> 00:01:36,689
+Sign & publish: collateral lock + PublishCommitment - guards
+listed before signing
+
+10
+00:01:36,689 --> 00:01:47,709
+Exchange: fund published commitments under explicit terms
+
+11
+00:01:47,709 --> 00:02:03,290
+Settlement is role-gated: switch identity to Settlement Oracle
+(RBAC demo)
+
+12
+00:02:03,290 --> 00:02:18,740
+Settlement Network: prepare, then execute the deterministic
+waterfall
+
+13
+00:02:18,740 --> 00:02:26,289
+Waterfall executed - fee, principal, yield, collateral release;
+sums conserve exactly
+
+14
+00:02:26,289 --> 00:02:39,909
+Commitment Graph: funding, dependencies and settlement flows,
+inspectable
+
+15
+00:02:39,909 --> 00:02:47,360
+Treasury Console: obligations, collateral and runway in one view
+
+16
+00:02:47,360 --> 00:02:52,370
+Developer Gateway: blueprint, APIs and deployment manifest -
+preprod proof inside
+

@@ -267,8 +267,10 @@ This is a **fresh public repo** created for hackathon compliance
 
 ## Team
 
-- **Otema Okot Araa Andrew** (`BROCKUGANDA`) — repository author (verified via
-  GitHub profile and git commit authorship).
+- **Otema Okot Araa Andrew** (`BROCKUGANDA`) — repository author, CEO &
+  Technical Founder, AI AZIMARA (verified 2026-12-11 via GitHub profile
+  `api.github.com/users/BROCKUGANDA` and git commit authorship; sole
+  author in this repo's history). Public profile: https://aiazimara.com
 - <!-- OWNER-TO-FILL: contributor list with GitHub handles/roles -->
 - <!-- OWNER-TO-FILL: contact email(s) for team/business enquiries -->
 
