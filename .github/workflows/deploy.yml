@@ -29,7 +29,10 @@
 #     -e NEXT_TELEMETRY_DISABLED=1 node:22-alpine \
 #     sh -c 'npm ci --no-audit --no-fund && npm run build'
 #   sudo chown -R ubuntu:ubuntu /mnt/data/rhestra/app
-#   sudo docker compose -f /mnt/data/rhestra/compose.yml up -d app
+#   sudo docker compose -p rhestra -f /mnt/data/rhestra/compose.yml up -d --force-recreate app
+#   (--force-recreate is REQUIRED in the bind-mount model: plain `up -d app`
+#    leaves the old process running and it may keep serving the previous
+#    build from memory despite rebuilt artifacts on disk.)
 #
 # Host prerequisites (installed once by the VPS operator): Docker (+compose
 # plugin), rsync, sudo rights for docker/compose/chown, the rhestra-vps-1
@@ -114,10 +117,10 @@ jobs:
             node:22-alpine sh -c 'npm ci --no-audit --no-fund && npm run build'
           sudo chown -R ubuntu:ubuntu "$DEPLOY_PATH/app"
 
-      - name: Restart app service and health-check
+      - name: Recreate app service (--force-recreate) and health-check
         run: |
           set -euo pipefail
-          sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" up -d app
+          sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" up -d --force-recreate app
           # Health gate: HTTP 200 + ok:true only. chain.mode may legitimately
           # read "simulated" on cold start (first /api/chain hit flips it to
           # preprod after the Koios refresh) — mode is NOT asserted here.
