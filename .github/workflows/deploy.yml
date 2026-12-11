@@ -1,19 +1,40 @@
 # Deploy the frontend to the VPS via a SELF-HOSTED runner.
 #
-# HARD REQUIREMENT: this workflow only ever runs on a runner registered on
-# the VPS with ALL of these labels:  self-hosted, linux, rhestra
+# HARD REQUIREMENT: this workflow only ever runs on the self-hosted runner
+# registered on the VPS (name: rhestra-vps-1) bearing ALL of these labels:
+#   self-hosted, linux, rhestra
 # It must NEVER be retargeted to ubuntu-latest (the VPS holds production
 # secrets / deploy credentials; see README "Deployment").
 #
-# Runner registration is owned by the VPS operator (not this workflow).
-# Host prerequisites (installed once by the operator, see README):
-#   - Docker + docker compose (infra services in ../docker-compose.yml)
-#   - Node.js 22+, rsync
-#   - a systemd unit `rhestra` that runs the app from $RHESTRA_DEPLOY_PATH/rhestra
-#     (e.g. WorkingDirectory=.../rhestra ExecStart=npm run start, port 3000)
-#   - repo variable RHESTRA_DEPLOY_PATH (default /opt/rhestra)
-#   - the GitHub Environment `production` exists with required reviewers
-#     configured (Settings → Environments); jobs wait for approval there.
+# Actual VPS layout (verified against the live host):
+#   deploy path   /mnt/data/rhestra                 (repo var RHESTRA_DEPLOY_PATH overrides)
+#   compose file  /mnt/data/rhestra/compose.yml     (project: rhestra)
+#   services      app (rhestra-app-1, image node:22-alpine, bind-mounted
+#                 artifacts, NO build: section, 127.0.0.1:3103 -> 3000)
+#                 + edge (Caddy, host network)
+#                 NOTE: the deployed compose has NO postgres/redis services.
+#                 The repo-root docker-compose.yml is a separate, future
+#                 projection-infra file (postgres+redis only) and is NOT
+#                 the deployed compose; this workflow only starts
+#                 postgres/redis if the deployed compose defines them.
+#   app source    /mnt/data/rhestra/app/            (clean copy of rhestra/)
+#   state         /mnt/data/rhestra/data/ -> /app/.data (bind mount, preserved)
+#   env/secrets   /mnt/data/rhestra/.env (chmod 600, on-VPS only, never synced)
+#
+# Why rebuild-in-container: there is no image build in the deployed compose
+# (bind-mounted artifacts on /mnt/data; host root disk cannot risk an image
+# build — see canonical docs/DOMAIN-DEPLOYMENT.md). The verified rebuild is:
+#   sudo docker run --rm -v /mnt/data/rhestra/app:/app -w /app \
+#     -e NEXT_PUBLIC_SITE_URL=https://rhestra.aiazimara.com \
+#     -e NEXT_TELEMETRY_DISABLED=1 node:22-alpine \
+#     sh -c 'npm ci --no-audit --no-fund && npm run build'
+#   sudo chown -R ubuntu:ubuntu /mnt/data/rhestra/app
+#   sudo docker compose -f /mnt/data/rhestra/compose.yml up -d app
+#
+# Host prerequisites (installed once by the VPS operator): Docker (+compose
+# plugin), rsync, sudo rights for docker/compose/chown, the rhestra-vps-1
+# runner. The GitHub Environment `production` should exist with required
+# reviewers configured (Settings → Environments); the job waits there.
 #
 # Triggers: manual workflow_dispatch (type DEPLOY to confirm) or a v* tag push.
 name: Deploy frontend (self-hosted VPS)
@@ -43,6 +64,9 @@ jobs:
     runs-on: [self-hosted, linux, rhestra]
     environment: production
     timeout-minutes: 30
+    env:
+      DEPLOY_PATH: ${{ vars.RHESTRA_DEPLOY_PATH || '/mnt/data/rhestra' }}
+      SITE_URL: https://rhestra.aiazimara.com
     steps:
       - name: Confirm manual dispatch intent
         if: github.event_name == 'workflow_dispatch'
@@ -54,44 +78,59 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: rhestra/package-lock.json
-
-      - name: Build frontend
-        working-directory: rhestra
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: Sync to deploy path, start infra, restart app service
-        env:
-          DEPLOY_PATH: ${{ vars.RHESTRA_DEPLOY_PATH || '/opt/rhestra' }}
+      - name: Sync app source to VPS deploy path
         run: |
           set -euo pipefail
-          mkdir -p "$DEPLOY_PATH"
-          # Atomic-enough rsync of the checkout to the deploy path. Excludes
-          # keep host-local state (node_modules, .next build cache is rebuilt
-          # below, .data state file, on-chain/off-chain build outputs).
+          mkdir -p "$DEPLOY_PATH/app"
+          # Clean copy of rhestra/ only (the deployed layout). Excludes keep
+          # host-local state safe: node_modules/.next are rebuilt below,
+          # .data (JSON state) and .env* (secrets) are never synced/deleted.
           rsync -a --delete \
-            --exclude '.git/' \
             --exclude 'node_modules/' \
-            --exclude 'off-chain/node_modules/' \
-            --exclude 'rhestra/node_modules/' \
-            --exclude 'rhestra/.next/' \
-            --exclude 'rhestra/.data/' \
-            --exclude 'on-chain/build/' \
-            --exclude 'off-chain/dist/' \
-            ./ "$DEPLOY_PATH/"
-          cd "$DEPLOY_PATH"
-          # Projection/coordination infra (Postgres + Redis, localhost only).
-          docker compose up -d postgres redis
-          cd rhestra
-          npm ci --no-audit --no-fund
-          npm run build
-          # Fails loudly if the operator's systemd unit is missing (by design).
-          sudo systemctl restart rhestra
-          sleep 3
-          curl -fsS http://127.0.0.1:3000/api/health
+            --exclude '.next/' \
+            --exclude '.data/' \
+            --exclude '.env*' \
+            rhestra/ "$DEPLOY_PATH/app/"
+
+      - name: Start postgres/redis only if the deployed compose defines them
+        run: |
+          set -euo pipefail
+          # The deployed /mnt/data/rhestra/compose.yml is app+edge only.
+          # The repo-root docker-compose.yml (postgres+redis) is separate
+          # future infra and must NOT be invented into the deployed compose.
+          if sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" config --services | grep -qx 'postgres'; then
+            sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" up -d postgres redis
+          else
+            echo "Deployed compose defines no postgres/redis services (app+edge only) — skipping infra step."
+          fi
+
+      - name: Rebuild app artifacts in node:22-alpine container (verified command)
+        run: |
+          set -euo pipefail
+          sudo docker run --rm \
+            -v "$DEPLOY_PATH/app:/app" -w /app \
+            -e NEXT_PUBLIC_SITE_URL="$SITE_URL" \
+            -e NEXT_TELEMETRY_DISABLED=1 \
+            node:22-alpine sh -c 'npm ci --no-audit --no-fund && npm run build'
+          sudo chown -R ubuntu:ubuntu "$DEPLOY_PATH/app"
+
+      - name: Restart app service and health-check
+        run: |
+          set -euo pipefail
+          sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" up -d app
+          # Health gate: HTTP 200 + ok:true only. chain.mode may legitimately
+          # read "simulated" on cold start (first /api/chain hit flips it to
+          # preprod after the Koios refresh) — mode is NOT asserted here.
+          for attempt in $(seq 1 20); do
+            if body="$(curl -fsS http://127.0.0.1:3103/api/health 2>/dev/null)" \
+               && printf '%s' "$body" | grep -q '"ok":true'; then
+              echo "Health OK: $body"
+              exit 0
+            fi
+            echo "attempt $attempt: app not healthy yet, retrying in 5s..."
+            sleep 5
+          done
+          echo "::error::App unhealthy after deploy; last health response:"
+          curl -sS http://127.0.0.1:3103/api/health || true
+          sudo docker compose -p rhestra -f "$DEPLOY_PATH/compose.yml" ps
+          exit 1
