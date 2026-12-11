@@ -248,3 +248,137 @@ time per step was not isolated ([INFERENCE] seconds each).
 
 **Unaudited disclaimer:** validators and builders remain unaudited; a
 settled preprod run demonstrates behavior, not safety.
+
+## 10. Update 2026-12-11 (recovery attempt) — runs 1–2 PROVEN permanently locked at deployed script; nothing submitted
+
+Scope: the two Settling commitments left by runs 1–2 (§9). Preprod only.
+Method: script-address UTxOs fetched via Demeter preprod Blockfrost (Mesh
+`BlockfrostProvider`, key read in-process from the mode-600 WSL key file,
+never printed) and cross-checked keyless via Koios preprod
+`address_utxos` (same two refs). Inline datums decoded with the existing
+`decodeDatumHex` and waterfalls recomputed with `computeWaterfall`.
+Candidate recovery transactions were evaluated OFFLINE ONLY (Mesh
+`TxBuilder.build` with the mock provider harness from
+`src/commitment.test.ts`; `submitTx` throws, nothing was signed or
+submitted; test-ADA spend 0). **Result: ExecuteSettle — the only exit
+from Settling — is arithmetically impossible for both commitments at the
+deployed script. No recovery transaction exists. The 30 ADA (15 ADA per
+commitment) is permanently locked at the deployed commitment script
+address.**
+
+### 10.1 Locked UTxOs (public chain data)
+
+Script address `addr_test1wr4n2nnve9s4tkh2glju3n946f2q8kmrsunvjah7u4am8scv5qd6d`
+(script hash `eb354e6c…57bb3c3`, params `1655683200000`/`1000` re-derived
+in-session and matched). Exactly 2 UTxOs, 15,000,000 lovelace each:
+
+| Ref | Block | Datum hash (Koios) | id | fee/penalty bps | planned repayment |
+|---|---|---|---|---|---|
+| `b0122a70bc06bcb2c12a896d8eef2d375324f166bb753088bdfded78da54a01a#0` | 5516477 | `9c5464dd…c3a26d2f` | `rhestra-e2e-1` (`726865737472612d6532652d31`) | 100 / 0 | 10,500,000 |
+| `9a1480a879b3834de00c4d36b48daa2938aeb4d08b9f3c0349fe7e6b0ab32817#0` | 5516509 | `ab2b8d5c…861cb0df831477efa69a8205` | `rhestra-e2e-2` (`726865737472612d6532652d32`) | 0 / 0 | 11,250,000 |
+
+Both datums: `status=Settling`, version 4, `settlementNonce=4`,
+`settlementConsumed=false`, target/funded 10,000,000, collateral
+5,000,000 (ADA, unreleased), returned 0, asset and collateral both ADA
+(empty policy/name). Reservations: 4,000,000 + 6,000,000 at run-1
+yield 500 bps / run-2 yield 1250 bps. Originator, oracle, treasury and
+arbitrator key hashes are all the deployer key in both datums, so
+signing was never the blocker — amounts are.
+
+### 10.2 Line-vs-minimum table
+
+Two independent minima bind every payout output:
+
+- **Validator:** `take_payout` (`commitment.ak:151-172`) requires a
+  DISTINCT output per line paying exactly `line.amount` of the asset to
+  the payee payment address with `lovelace >= min_utxo_lovelace`
+  = 1,000,000 (`commitment.ak:54`). For an ADA asset the asset quantity
+  IS the output lovelace, so the rule collapses to
+  `line.amount == outputLovelace >= 1,000,000`.
+- **Ledger (live-verified):** datum-less ADA-only outputs to a
+  payment-only address need **849,070 lovelace** on preprod (Mesh
+  `coinsPerUtxoSize=4310`; 197 bytes × 4310). Verified three ways:
+  mock-builder probes (`output: the output holds 750000 lovelace, less
+  than the 849070 it needs`) and live-provider build-only probes
+  (849,069 rejected with the same message; 849,070 accepted). The flat
+  1 ADA builder guard (`MIN_UTXO_LOVELACE`, `commitment-data.ts:66`) is
+  therefore stricter than the ledger, but every dust line below fails
+  **both** bounds.
+
+| Commitment | Line | Amount | ≥ ledger 849,070? | ≥ validator 1,000,000? |
+|---|---|---|---|---|
+| run 1 (`rhestra-e2e-1`) | fee → treasury | 105,000 | NO | NO |
+| run 1 | principal[0] → provider | 4,000,000 | yes | yes |
+| run 1 | principal[1] → provider | 6,000,000 | yes | yes |
+| run 1 | yield[0] → provider | 158,000 | NO | NO |
+| run 1 | yield[1] → provider | 237,000 | NO | NO |
+| run 1 | collateral → originator | 5,000,000 | yes | yes |
+| run 2 (`rhestra-e2e-2`) | principal[0] → provider | 4,000,000 | yes | yes |
+| run 2 | principal[1] → provider | 6,000,000 | yes | yes |
+| run 2 | yield[0] → provider | 500,000 | NO | NO |
+| run 2 | yield[1] → provider | 750,000 | NO | NO |
+| run 2 | collateral → originator | 5,000,000 | yes | yes |
+
+Run-1 remainder and penalty are 0 (dropped); run-2 fee is 0. Waterfall
+conservation recomputed in-session matches the validator's
+`fee+penalty+pools+remainder == repayment` (`commitment.ak:443-444`).
+
+### 10.3 Paths attempted (offline evaluator, verbatim results)
+
+All constructions built with the real deployed script code, real datum,
+real UTxO ref, oracle required signer and funded mock payer; none
+submitted. Identical outcome for both commitments unless noted.
+
+| # | Construction | Result |
+|---|---|---|
+| (i) | Exact distinct outputs per line (builder 1 ADA guard bypassed) | REJECTED before script eval by the ledger minimum: run 1 `output: the output holds 105000 lovelace, less than the 849070 it needs`; run 2 `output: the output holds 500000 lovelace, less than the 849070 it needs` |
+| (ii) | Merged single output per payee (e.g. principal+yield summed) | REJECTED by the validator: `spend "commitment": script evaluation failed: Spend[0] failed: Error evaluated` (script `eb354e6c…57bb3c3`) — a merged output's quantity equals no single line, and `paid_lines`/`take_payout` consumes one distinct output per line (`commitment.ak:174-189, 340-400`) |
+| (iii) | Dust lines padded to 1 ADA with extra payer lovelace | REJECTED by the validator: `script evaluation failed: Spend[0] failed: Error evaluated` — for ADA, padding raises `lovelace_of` above `line.amount`, breaking the exact `asset_qty == amount` assert (`commitment.ak:162`). Per-asset exactness cannot be padded away; conservation is by construction, and `repayment_input` must equal the on-chain-derived `full_repayment` (`commitment.ak:437`), so lines cannot be shrunk or restated either |
+| (c) | `ExecuteRefund` from Settling | REJECTED: `script evaluation failed` — branch asserts `datum.status == Recovery` (`commitment.ak:662`) |
+| (c) | `AuthorizeRecovery` from Settling | REJECTED: `script evaluation failed` — branch asserts `datum.status == Disputed` (`commitment.ak:576`) |
+| (c) | `RaiseDispute` from Settling | REJECTED: `script evaluation failed` — branch asserts `datum.status == Expired` (`commitment.ak:505`) |
+
+### 10.4 Impossibility proof and no-escape-hatch confirmation
+
+1. Any settling transaction MUST contain, for each positive waterfall
+   line, a distinct payment-address output with quantity exactly
+   `line.amount` and lovelace ≥ 1,000,000 (validator) and ≥ 849,070
+   (ledger). The asset is ADA, so quantity == lovelace; hence every
+   positive line must itself be ≥ 1,000,000. Run 1 has three lines
+   below that (105,000; 158,000; 237,000) and run 2 has two (500,000;
+   750,000) — indeed below even the ledger minimum. No output shape
+   escapes the conjunction: exact dust fails the ledger (i), merged
+   outputs match no line (ii), padded outputs break exactness (iii).
+2. `ExecuteSettle` is the ONLY redeemer reachable from `Settling`.
+   Every other branch asserts a different source status
+   (Publish: Draft; Fund/Complete: Published|PartiallyFunded;
+   PrepareSettle: Funded; ExpireUnfunded: Published|PartiallyFunded;
+   MaturityDefault: Funded; RaiseDispute/AuthorizeLateSettlement:
+   Expired; ResolveToFulfillment/AuthorizeRecovery: Disputed;
+   ExecuteRefund: Recovery), matching the TS `TRANSITIONS` table
+   (`rhestra/src/lib/protocol/types.ts:101-200`: the sole
+   `settling →` row is `ExecuteWaterfall`). There is no
+   dispute/recovery/refund escape hatch from Settling in v1.
+3. **Validator changes cannot unlock these UTxOs.** The funds sit at
+   the deployed script address; only the exact deployed script code
+   (`eb354e6c…57bb3c3`) can spend them. Editing `commitment.ak`,
+   rebuilding the blueprint, or redeploying produces a DIFFERENT script
+   hash/address and leaves these UTxOs untouched. Recovery would
+   require the same script hash with different payout semantics —
+   impossible by definition (same code ⇒ same semantics).
+
+### 10.5 Balances (public, post-attempt; spend 0)
+
+- Deployer base wallet: 9,915,906,449 lovelace (unchanged from §9).
+- Script address: 30,000,000 lovelace (the two locked UTxOs above).
+- Provider payment address: 12,500,000 lovelace (run-3 principal+yield).
+- Oracle/originator payment address: 5,000,000 lovelace.
+
+No transaction was signed or submitted in this recovery attempt
+(offline builds only; live-provider probes were build-only). The
+locked 30 ADA is a permanent preprod testnet loss, recorded here so
+future runs size fee/yield lines ≥ 1 ADA (validator) — see §9 run 3.
+
+**Unaudited disclaimer:** validators and builders remain unaudited; an
+impossibility result over the deployed byte code is a property of that
+code, not a safety certification.

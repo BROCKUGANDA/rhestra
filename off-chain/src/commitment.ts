@@ -208,6 +208,52 @@ export class CommitmentContract {
       throw new Error(`${what}: lovelace below validator minimum ${MIN_UTXO_LOVELACE}`);
   }
 
+  /**
+   * Minimum-scale guard (prevention for the preprod runs 1–2 lock):
+   * recompute the settlement waterfall at `repayment` and refuse if any
+   * POSITIVE line is below the validator minimum (1,000,000 lovelace).
+   * The validator demands a distinct exact-amount output per line with
+   * lovelace >= MIN_UTXO_LOVELACE; for ADA, amount == lovelace, so a
+   * dust line can never be paid (exact fails the minimum, merged
+   * matches no line, padded breaks exactness) and the commitment would
+   * strand in Settling forever. Zero lines (fee/penalty/remainder = 0)
+   * are dropped by the waterfall and are fine. Applied at create/publish
+   * (projection: full repayment of datum reservations if present, else
+   * targetAmount) and authoritatively at prepareSettle with the actual
+   * reservations — yield_bps is only chosen at funding time, so the
+   * create/publish projection cannot see yield dust with empty
+   * reservations. Arbitrator late/dispute re-entries into Settling are
+   * NOT guarded (documented residual).
+   */
+  private assertSettlementScale(d: CommitmentDatumData, repayment: bigint, what: string) {
+    if (repayment <= 0n) return;
+    const wf = computeWaterfall(d.reservations, repayment, d.settlementFeeBps, d.penaltyBps);
+    const lines: { kind: string; amount: bigint }[] = [];
+    if (wf.fee > 0n) lines.push({ kind: "fee", amount: wf.fee });
+    if (wf.penalty > 0n) lines.push({ kind: "penalty", amount: wf.penalty });
+    wf.principalLines.forEach((l, i) => lines.push({ kind: `principal[${i}]`, amount: l.amount }));
+    wf.yieldLines.forEach((l, i) => lines.push({ kind: `yield[${i}]`, amount: l.amount }));
+    if (wf.remainder > 0n) lines.push({ kind: "remainder", amount: wf.remainder });
+    if (
+      d.collateralAmount > 0n &&
+      !d.collateralReleased &&
+      isAdaAsset(d.collateralPolicy, d.collateralName)
+    )
+      lines.push({ kind: "collateral", amount: d.collateralAmount });
+    const dust = lines.filter((l) => l.amount > 0n && l.amount < MIN_UTXO_LOVELACE);
+    if (dust.length > 0)
+      throw new Error(
+        `${what}: projected settlement line(s) below validator minimum ${MIN_UTXO_LOVELACE} lovelace: ` +
+          dust.map((l) => `${l.kind}=${l.amount}`).join(", ") +
+          ` — scale target/reservations/fees so every positive line is >= ${MIN_UTXO_LOVELACE}`,
+      );
+  }
+
+  /** Projected full repayment for create/publish scale checks. */
+  private projectedRepayment(d: CommitmentDatumData): bigint {
+    return d.reservations.length > 0 ? fullRepayment(d.reservations) : d.targetAmount;
+  }
+
   /** Resolve the live commitment UTxO at the script address by datum id. */
   async resolveCommitment(idHex: string): Promise<ResolvedCommitment> {
     const utxos = await this.provider.fetchAddressUTxOs(this.scriptAddress);
@@ -238,6 +284,7 @@ export class CommitmentContract {
     if (datum.status !== "Draft") throw new Error("createCommitment: datum must be Draft");
     if ((collateralValue.lovelace ?? 0n) < MIN_UTXO_LOVELACE)
       throw new Error("createCommitment: collateral below min lovelace");
+    this.assertSettlementScale(datum, this.projectedRepayment(datum), "createCommitment");
     return this.builder.build(
       [
         output({
@@ -266,6 +313,7 @@ export class CommitmentContract {
     if (isAdaAsset(d.assetPolicy, d.assetName) && d.targetAmount < d.minCommitment)
       throw new Error("publishCommitment: target below min_commitment");
     if (!(d.opensSlot < d.closesSlot)) throw new Error("publishCommitment: opens_slot must precede closes_slot");
+    this.assertSettlementScale(d, this.projectedRepayment(d), "publishCommitment");
     const next: CommitmentDatumData = {
       ...d,
       status: "Published",
@@ -383,6 +431,7 @@ export class CommitmentContract {
     const d = resolved.datum;
     this.assertStatus(d, ["Funded"], "prepareSettle");
     if (repaymentInput <= 0n) throw new Error("prepareSettle: repayment_input must be > 0");
+    this.assertSettlementScale(d, fullRepayment(d.reservations), "prepareSettle");
     const next: CommitmentDatumData = {
       ...d,
       status: "Settling",

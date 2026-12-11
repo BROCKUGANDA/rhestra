@@ -286,3 +286,30 @@ Settling and stopped at the builder's min-UTxO payout guard (fee/yield
 lines below 1 ADA at 10 ADA scale); those two commitments (15 ADA each)
 remain locked at the script address in Settling state — disclosed in
 E2E-REPORT §9. No validator logic changed. Contracts remain **unaudited**.
+
+## Update 2026-12-11 (fifth) — Settling recovery attempted; both locked commitments PROVEN unrecoverable at deployed script
+
+Recovery of the two run-1/run-2 Settling commitments was investigated
+preprod-only with offline-only evaluation (Mesh mock harness; nothing
+signed/submitted, 0 ADA spent). Both UTxOs re-confirmed live at the
+commitment script address (15,000,000 lovelace each):
+`b0122a70…a01a#0` (block 5516477, id `rhestra-e2e-1`, planned repayment
+10,500,000) and `9a1480a8…ab32817#0` (block 5516509, id `rhestra-e2e-2`,
+planned repayment 11,250,000). Every positive waterfall line below
+1,000,000 lovelace makes `ExecuteSettle` unsatisfiable: the validator
+requires a distinct exact-amount output per line with lovelace
+≥ 1,000,000 (`min_utxo_lovelace`, `commitment.ak:54,162`), and for ADA
+quantity == lovelace; the live ledger minimum for these datum-less
+payment outputs is 849,070 lovelace (`coinsPerUtxoSize=4310`, verified
+849,069-rejected/849,070-accepted). Dust lines: run 1 fee 105,000 +
+yields 158,000/237,000; run 2 yields 500,000/750,000. Exact-distinct,
+merged-per-payee and padded constructions were all rejected by the
+offline evaluator (ledger-minimum message for exact dust; script
+evaluation failure for merged/padded), and no other redeemer leaves
+`Settling` (all assert other source statuses; TS `TRANSITIONS` agrees).
+Editing validator logic cannot help: only the deployed script code at
+`eb354e6c…57bb3c3` can spend these UTxOs, and a changed validator is a
+different script hash/address. **The 30 ADA is permanently locked on
+preprod.** Deployer balance unchanged: 9,915,906,449 lovelace. Full
+line table, verbatim evaluator results and proof: `off-chain/E2E-REPORT.md`
+§10. Contracts remain **unaudited**.

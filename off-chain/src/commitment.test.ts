@@ -422,4 +422,59 @@ describe("Commitment builders (offline mock provider)", () => {
     const rec = await contract.authorizeRecovery(rDisp, { payer });
     expect(parsedOutputs(rec.tx).find((o) => o.datum)?.datum).toMatchObject({ status: "Recovery" });
   });
+
+  // Minimum-scale guard (preprod runs 1-2 lock prevention): 10 ADA target,
+  // 4+6 ADA reservations. Run-1 params (fee 100bps, yield 500bps) project
+  // fee=105000, yield 158000/237000; run-2 (fee 0, yield 1250bps) projects
+  // yield 500000/750000 — all below the validator minimum 1,000,000.
+  const dustDatum = (settlementFeeBps: bigint, yieldBps: bigint) =>
+    baseDatum({
+      targetAmount: 10_000_000n,
+      collateralAmount: 5_000_000n,
+      settlementFeeBps,
+      reservations: [
+        { providerPkh: PROV1, amount: 4_000_000n, yieldBps, poolId: "" },
+        { providerPkh: PROV2, amount: 6_000_000n, yieldBps, poolId: "" },
+      ],
+    });
+
+  it.runIf(bundled)("createCommitment refuses run-1 dust scale (fee 100bps/yield 500bps @10 ADA)", async () => {
+    const { contract } = setup();
+    const d = dustDatum(100n, 500n);
+    await expect(contract.createCommitment(d, { lovelace: 5_000_000n }, { payer: payerData() }))
+      .rejects.toThrow(/fee=105000/);
+  });
+
+  it.runIf(bundled)("createCommitment refuses run-2 dust scale (fee 0/yield 1250bps @10 ADA)", async () => {
+    const { contract } = setup();
+    const d = dustDatum(0n, 1250n);
+    await expect(contract.createCommitment(d, { lovelace: 5_000_000n }, { payer: payerData() }))
+      .rejects.toThrow(/yield\[0\]=500000, yield\[1\]=750000/);
+  });
+
+  it.runIf(bundled)("publishCommitment refuses run-1 dust scale", async () => {
+    const { contract } = setup();
+    const d = dustDatum(100n, 500n);
+    const resolved = { utxo: utxoAt("bb22", contract.scriptAddress, 5_000_000n, d), datum: d };
+    await expect(contract.publishCommitment(resolved, { payer: payerData() }))
+      .rejects.toThrow(/publishCommitment: projected settlement line\(s\) below validator minimum 1000000 lovelace: fee=105000/);
+  });
+
+  it.runIf(bundled)("prepareSettle refuses run-2 dust scale with actual reservations", async () => {
+    const { contract } = setup();
+    const d = dustDatum(0n, 1250n);
+    const funded = { ...d, status: "Funded" as const, fundedAmount: 10_000_000n, version: 3n };
+    const resolved = { utxo: utxoAt("bb22", contract.scriptAddress, 15_000_000n, funded), datum: funded };
+    await expect(contract.prepareSettle(resolved, 11_250_000n, { payer: payerData() }))
+      .rejects.toThrow(/prepareSettle: projected settlement line\(s\) below validator minimum 1000000 lovelace: yield\[0\]=500000, yield\[1\]=750000/);
+  });
+
+  it.runIf(bundled)("run-3 scale passes scale guard (fee 0/yield 2500bps @10 ADA; yields exactly 1000000/1500000)", async () => {
+    const { contract } = setup();
+    const d = dustDatum(0n, 2500n);
+    const wf = computeWaterfall(d.reservations, fullRepayment(d.reservations), d.settlementFeeBps, d.penaltyBps);
+    expect(wf.yieldLines.map((l) => l.amount)).toEqual([1_000_000n, 1_500_000n]);
+    const built = await contract.createCommitment(d, { lovelace: 5_000_000n }, { payer: payerData() });
+    expect(built.txHash).toMatch(/^[0-9a-f]{64}$/);
+  });
 });

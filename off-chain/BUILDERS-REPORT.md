@@ -245,3 +245,46 @@ distinct outputs per obligation, so no builder change was needed for F2.
 `just test-off-chain` against the new blueprint: **15 passed / 1 skipped**
 (giftcard baseline preserved; fund/complete builds now evaluate green
 with `closesSlot + 1` validity under the fixed validator).
+
+## Addendum — minimum-scale guard (2026-12-11, prevention for preprod runs 1–2 lock)
+
+**Rule:** no commitment may enter the lifecycle (or `Settling`) with a
+projected settlement line below the validator minimum
+`MIN_UTXO_LOVELACE` = 1,000,000 lovelace. The validator requires one
+distinct exact-amount output per positive waterfall line with lovelace
+≥ 1,000,000; for ADA amount == lovelace, so dust lines can never be paid
+(preprod runs 1–2 are permanently locked in `Settling` — see
+`off-chain/E2E-REPORT.md` §10). Zero lines (fee/penalty/remainder = 0)
+are dropped by the waterfall and remain fine.
+
+**Placement** (`src/commitment.ts`, canonical only; scaffold mirror
+skipped per director instruction): new private
+`assertSettlementScale(datum, repayment, what)` recomputes
+`computeWaterfall` and refuses naming every offending line
+(`fee=…`, `penalty=…`, `principal[i]=…`, `yield[i]=…`, `remainder=…`,
+ADA `collateral=…`) below 1,000,000. Called in:
+
+- `createCommitment` and `publishCommitment` (projection: full repayment
+  of datum reservations if present, else `targetAmount`);
+- `prepareSettle` (authoritative: actual reservations at derived
+  `fullRepayment`) — this is the last gate before `Settling`, catching
+  yield dust since `yield_bps` is only chosen at funding time and is
+  invisible to the create/publish projection with empty reservations.
+
+**Conservative scope / residual:** arbitrator re-entries into
+`Settling` (`AuthorizeLateSettlement` penalty path,
+`ResolveToFulfillment`) are NOT guarded — a dust penalty/yield line
+created there could still strand a commitment. Flagged for a director
+decision; the normal Funded → Settling path is fully gated.
+
+**Tests** (`src/commitment.test.ts`, 10 ADA target, 4+6 ADA
+reservations, replicating the locked runs): `createCommitment refuses
+run-1 dust scale (fee 100bps/yield 500bps @10 ADA)` (fee=105000),
+`createCommitment refuses run-2 dust scale (fee 0/yield 1250bps @10 ADA)`
+(yield 500000/750000), `publishCommitment refuses run-1 dust scale`,
+`prepareSettle refuses run-2 dust scale with actual reservations`, and
+passing boundary `run-3 scale passes scale guard (fee 0/yield 2500bps
+@10 ADA; yields exactly 1000000/1500000)`. Re-verification:
+`npx vitest run` → **20 passed / 1 skipped** (was 15/1; giftcard
+integration skip preserved), `npx tsc --noEmit` clean. No validator
+change; contracts remain unaudited.

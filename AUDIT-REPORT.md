@@ -273,3 +273,27 @@ were aligned to the installed Mesh 2.0.1 API. **Contracts and builders
 remain unaudited** — this addendum records deployment/lifecycle facts
 only and is not a security audit. Details: `DEPLOYMENT.md` "Update
 2026-12-11 (fourth)", `off-chain/E2E-REPORT.md` §9.
+
+### Addendum — 2026-12-11 (Settling recovery investigation: permanent lock proven)
+
+The two E2E run-1/run-2 Settling commitments (15 ADA each at the
+deployed commitment script address) were investigated for recovery
+with offline-only transaction evaluation (mock Mesh harness; nothing
+signed/submitted, 0 ADA spent; credential read in-process only, never
+recorded). Finding: **no valid settling transaction exists for either
+commitment at the deployed script.** The validator requires one
+distinct exact-amount payment output per waterfall line with lovelace
+≥ 1,000,000 (`commitment.ak:54,151-189`); the asset is ADA so amount ==
+lovelace; the live preprod ledger minimum for the output shape is
+849,070 lovelace. Run-1 lines 105,000/158,000/237,000 and run-2 lines
+500,000/750,000 fall below both bounds. Exact-distinct, merged and
+padded constructions were each rejected by the offline evaluator
+(ledger minimum / script evaluation failure), and no non-settle
+redeemer is reachable from `Settling` (status guards; TS
+`TRANSITIONS` agrees). A validator-code change cannot unlock these
+UTxOs: only the deployed script hash `eb354e6c…57bb3c3` spends them.
+The 30 ADA is permanently locked on preprod; deployer balance
+unchanged at 9,915,906,449 lovelace. This is a deployed-byte-code
+property recorded for the record, not an audit opinion; validators and
+builders remain **unaudited**. Details: `off-chain/E2E-REPORT.md` §10,
+`DEPLOYMENT.md` "Update 2026-12-11 (fifth)".
