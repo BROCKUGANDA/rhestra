@@ -297,7 +297,7 @@ function freshCommitment(over: Partial<Commitment> = {}): Commitment {
 function freshPool(over: Partial<Pool> = {}) {
   const s = store.getState();
   const base = structuredClone(s.pools.find((p) => p.id === "pool_alpha")!);
-  const pool = {
+  const pool: Pool = {
     ...base,
     id: uniqId("pool_audit"),
     deposited: 0,

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/session/route";
 
 /**
@@ -8,21 +8,15 @@ import { POST } from "@/app/api/session/route";
  * RHESTRA_DEMO_SESSIONS=enabled, plus RHESTRA_DEMO_SESSIONS_ALLOW_PROD=true
  * under NODE_ENV=production. Disabled -> 404 {error:"not_found"} (the
  * endpoint is not advertised), consistent with other missing routes.
+ *
+ * Env is manipulated exclusively via vi.stubEnv/vi.unstubAllEnvs: process.env
+ * NODE_ENV is typed read-only, and stubEnv restores originals automatically.
+ * Stubbing "" is equivalent to unset for these flags (config.optional()
+ * trims empty values to undefined) and for NODE_ENV ("production" checks).
  */
 
-const KEYS = ["RHESTRA_DEMO_SESSIONS", "RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "NODE_ENV"] as const;
-const saved = new Map<string, string | undefined>();
-
-beforeEach(() => {
-  for (const k of KEYS) saved.set(k, process.env[k]);
-});
-
 afterEach(() => {
-  for (const k of KEYS) {
-    const v = saved.get(k);
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
+  vi.unstubAllEnvs();
 });
 
 function post(role = "governance") {
@@ -35,9 +29,9 @@ function post(role = "governance") {
 
 describe("POST /api/session demo gate", () => {
   it("refuses with 404 when RHESTRA_DEMO_SESSIONS is unset", async () => {
-    delete process.env.RHESTRA_DEMO_SESSIONS;
-    delete process.env.RHESTRA_DEMO_SESSIONS_ALLOW_PROD;
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS", "");
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "");
+    vi.stubEnv("NODE_ENV", "development");
     const res = await POST(post());
     expect(res.status).toBe(404);
     const body = await res.json();
@@ -46,18 +40,18 @@ describe("POST /api/session demo gate", () => {
   });
 
   it("refuses with 404 for non-'enabled' values (true/1/yes)", async () => {
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("NODE_ENV", "development");
     for (const v of ["true", "1", "yes", "on"]) {
-      process.env.RHESTRA_DEMO_SESSIONS = v;
+      vi.stubEnv("RHESTRA_DEMO_SESSIONS", v);
       const res = await POST(post());
       expect(res.status).toBe(404);
     }
   });
 
   it("mints a session cookie when enabled outside production", async () => {
-    process.env.RHESTRA_DEMO_SESSIONS = "enabled";
-    delete process.env.RHESTRA_DEMO_SESSIONS_ALLOW_PROD;
-    process.env.NODE_ENV = "development";
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS", "enabled");
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "");
+    vi.stubEnv("NODE_ENV", "development");
     const res = await POST(post());
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -67,27 +61,27 @@ describe("POST /api/session demo gate", () => {
   });
 
   it("refuses in production with enabled but without ALLOW_PROD", async () => {
-    process.env.RHESTRA_DEMO_SESSIONS = "enabled";
-    delete process.env.RHESTRA_DEMO_SESSIONS_ALLOW_PROD;
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS", "enabled");
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "");
+    vi.stubEnv("NODE_ENV", "production");
     const res = await POST(post());
     expect(res.status).toBe(404);
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
   it("mints in production only with enabled + ALLOW_PROD=true", async () => {
-    process.env.RHESTRA_DEMO_SESSIONS = "enabled";
-    process.env.RHESTRA_DEMO_SESSIONS_ALLOW_PROD = "true";
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS", "enabled");
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "true");
+    vi.stubEnv("NODE_ENV", "production");
     const res = await POST(post());
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("rhestra_session=");
   });
 
   it("refuses in production with ALLOW_PROD but no enabled flag", async () => {
-    delete process.env.RHESTRA_DEMO_SESSIONS;
-    process.env.RHESTRA_DEMO_SESSIONS_ALLOW_PROD = "true";
-    process.env.NODE_ENV = "production";
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS", "");
+    vi.stubEnv("RHESTRA_DEMO_SESSIONS_ALLOW_PROD", "true");
+    vi.stubEnv("NODE_ENV", "production");
     const res = await POST(post());
     expect(res.status).toBe(404);
   });
