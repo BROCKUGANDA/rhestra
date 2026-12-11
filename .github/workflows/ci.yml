@@ -1,0 +1,124 @@
+# CI — standard (GitHub-hosted) checks for every push / pull request.
+# Tool versions are pinned to the versions the repo was built and verified
+# with (see README "Pinned versions"): just 1.58.0, Aiken v1.1.24,
+# @bloxbean/yaci-devkit 0.12, Node 22 LTS for CI.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App build + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rhestra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rhestra/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests (vitest)
+        run: npx vitest run
+      - name: Production build
+        run: npm run build
+
+  onchain:
+    name: Aiken checks (pinned v1.1.24) + blueprint reproducibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned just 1.58.0 and Aiken v1.1.24 (checksum-verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" /tmp/tools
+          curl -fsSL -o /tmp/tools/just.tar.gz \
+            https://github.com/casey/just/releases/download/1.58.0/just-1.58.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/tools/just.tar.gz -C /tmp/tools just
+          install -m 0755 /tmp/tools/just "$HOME/.local/bin/just"
+          curl -fsSL -o /tmp/tools/aiken-x86_64-unknown-linux-musl.tar.gz \
+            https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSL -o /tmp/tools/aiken-x86_64-unknown-linux-musl.tar.gz.sha256 \
+            https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz.sha256
+          (cd /tmp/tools && sha256sum -c aiken-x86_64-unknown-linux-musl.tar.gz.sha256)
+          mkdir -p /tmp/tools/aiken-extract
+          tar -xzf /tmp/tools/aiken-x86_64-unknown-linux-musl.tar.gz -C /tmp/tools/aiken-extract
+          AIKEN_BIN="$(find /tmp/tools/aiken-extract -type f -name aiken | head -n 1)"
+          test -n "$AIKEN_BIN"
+          install -m 0755 "$AIKEN_BIN" "$HOME/.local/bin/aiken"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          aiken --version
+          just --version
+      - name: Aiken checks (validators + tests)
+        run: just test-on-chain
+      - name: Rebuild blueprint and require byte-identical output
+        run: |
+          just build-on-chain
+          git diff --exit-code -- blueprint/plutus.json
+
+  offchain:
+    name: Off-chain MeshJS builders (typecheck + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: off-chain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      # pretest re-bundles ../blueprint/plutus.json (generated TS is gitignored)
+      - name: Tests (vitest; integration test self-skips without a devnet)
+        run: npm test
+      - name: Typecheck
+        run: npm run typecheck
+
+  devnet:
+    name: Yaci DevKit devnet integration (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned just 1.58.0 + Yaci DevKit 0.12
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" /tmp/tools
+          curl -fsSL -o /tmp/tools/just.tar.gz \
+            https://github.com/casey/just/releases/download/1.58.0/just-1.58.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/tools/just.tar.gz -C /tmp/tools just
+          install -m 0755 /tmp/tools/just "$HOME/.local/bin/just"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          npm install -g @bloxbean/yaci-devkit@0.12
+      - name: Install off-chain dependencies (devnet script runs its suite too)
+        working-directory: off-chain
+        run: npm ci --no-audit --no-fund
+      # CARDANO_INIT_REQUIRE_DEVNET=1 turns the graceful skip into a hard
+      # failure, so a green run proves the devnet actually came up.
+      - name: Ephemeral devnet + integration smoke test
+        working-directory: devnet
+        env:
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
+        run: sh scripts/devnet-test.sh

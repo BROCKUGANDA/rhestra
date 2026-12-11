@@ -1,0 +1,97 @@
+# Deploy the frontend to the VPS via a SELF-HOSTED runner.
+#
+# HARD REQUIREMENT: this workflow only ever runs on a runner registered on
+# the VPS with ALL of these labels:  self-hosted, linux, rhestra
+# It must NEVER be retargeted to ubuntu-latest (the VPS holds production
+# secrets / deploy credentials; see README "Deployment").
+#
+# Runner registration is owned by the VPS operator (not this workflow).
+# Host prerequisites (installed once by the operator, see README):
+#   - Docker + docker compose (infra services in ../docker-compose.yml)
+#   - Node.js 22+, rsync
+#   - a systemd unit `rhestra` that runs the app from $RHESTRA_DEPLOY_PATH/rhestra
+#     (e.g. WorkingDirectory=.../rhestra ExecStart=npm run start, port 3000)
+#   - repo variable RHESTRA_DEPLOY_PATH (default /opt/rhestra)
+#   - the GitHub Environment `production` exists with required reviewers
+#     configured (Settings → Environments); jobs wait for approval there.
+#
+# Triggers: manual workflow_dispatch (type DEPLOY to confirm) or a v* tag push.
+name: Deploy frontend (self-hosted VPS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY to confirm production deployment"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+# One production deploy at a time; never cancel a deploy mid-flight.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy frontend to VPS
+    runs-on: [self-hosted, linux, rhestra]
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Confirm manual dispatch intent
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ inputs.confirm }}" != "DEPLOY" ]; then
+            echo "::error::Refusing to deploy: confirmation input was not 'DEPLOY'."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rhestra/package-lock.json
+
+      - name: Build frontend
+        working-directory: rhestra
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Sync to deploy path, start infra, restart app service
+        env:
+          DEPLOY_PATH: ${{ vars.RHESTRA_DEPLOY_PATH || '/opt/rhestra' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DEPLOY_PATH"
+          # Atomic-enough rsync of the checkout to the deploy path. Excludes
+          # keep host-local state (node_modules, .next build cache is rebuilt
+          # below, .data state file, on-chain/off-chain build outputs).
+          rsync -a --delete \
+            --exclude '.git/' \
+            --exclude 'node_modules/' \
+            --exclude 'off-chain/node_modules/' \
+            --exclude 'rhestra/node_modules/' \
+            --exclude 'rhestra/.next/' \
+            --exclude 'rhestra/.data/' \
+            --exclude 'on-chain/build/' \
+            --exclude 'off-chain/dist/' \
+            ./ "$DEPLOY_PATH/"
+          cd "$DEPLOY_PATH"
+          # Projection/coordination infra (Postgres + Redis, localhost only).
+          docker compose up -d postgres redis
+          cd rhestra
+          npm ci --no-audit --no-fund
+          npm run build
+          # Fails loudly if the operator's systemd unit is missing (by design).
+          sudo systemctl restart rhestra
+          sleep 3
+          curl -fsS http://127.0.0.1:3000/api/health
