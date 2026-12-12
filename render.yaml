@@ -38,6 +38,22 @@ services:
       - key: KOIOS_PREPROD_KEY
         sync: false
       - key: RHESTRA_CHAIN_MODE
+        value: preprod
+      # Operator wallet signs publish/fund/settle server-side. Set ONE:
+      # RHSTRA_OPERATOR_MNEMONIC (24 words, Render secret env) or place the
+      # mnemonic file on the persistent disk and set
+      # RHSTRA_OPERATOR_WALLET_FILE=/data/wallet/mnemonic.txt.
+      - key: RHSTRA_OPERATOR_MNEMONIC
+        sync: false
+      - key: RHSTRA_OPERATOR_WALLET_FILE
+        sync: false
+      - key: DEMETER_KEY
+        sync: false
+      - key: DEMETER_MAINNET_KEY
+        sync: false
+      - key: KOIOS_MAINNET_KEY
+        sync: false
+      - key: RHESTRA_TREASURY_ADDRESS
         sync: false
       - key: RHESTRA_CONTACT_EMAIL
         sync: false

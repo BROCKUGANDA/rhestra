@@ -98,7 +98,8 @@ export function CommitmentDetailDrawer({
   commitmentId: string | null;
   onClose: () => void;
 }) {
-  const { refresh, pushToast, wallet, simulate, playTone, buzz, can } = useAppState();
+  const { refresh, pushToast, wallet, simulate, playTone, buzz, can, session } = useAppState();
+  const isVisitor = !session || session.role === "visitor";
   const [detail, setDetail] = useState<CommitmentDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -470,7 +471,7 @@ export function CommitmentDetailDrawer({
         ) : (
           <div className="space-y-1.5">
             <Button
-              variant="secondary"
+              variant={kind === "fund" && !isVisitor ? "primary" : "secondary"}
               disabled={!can(capability) || state.kind === "pending" || state.kind === "uncertain"}
               title={state.kind === "uncertain" ? "Outcome uncertain — reconcile by tx hash before retrying. Never auto-resubmitted." : roleHint(capability)}
               loading={state.kind === "pending"}
@@ -672,8 +673,8 @@ export function CommitmentDetailDrawer({
                 </Select>
               </Field>
               <div className="flex items-end">
-                <Button variant="primary" disabled={!can("fund")} title={roleHint("fund")} loading={busy === "fund"} onClick={() => void fund()}>
-                  Sign & fund
+                <Button variant={isVisitor ? "primary" : "secondary"} disabled={!can("fund")} title={roleHint("fund")} loading={busy === "fund"} onClick={() => void fund()}>
+                  {isVisitor ? "Sign & fund (simulated)" : "Sign & fund (simulated wallet demo)"}
                 </Button>
               </div>
             </div>

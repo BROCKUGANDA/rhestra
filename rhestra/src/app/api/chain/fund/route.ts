@@ -49,7 +49,8 @@ export async function POST(req: NextRequest) {
   }
   if (!isOperatorWalletConfigured()) {
     return NextResponse.json(
-      { error: "not_found", message: "On-chain funding is not configured on this server." },
+      { error: "not_found", message: "On-chain funding is not configured on this server. Set RHSTRA_OPERATOR_MNEMONIC " +
+        "(or RHSTRA_OPERATOR_WALLET_FILE) plus KOIOS_PREPROD_KEY/DEMETER_KEY in the server environment (Render dashboard env vars)." },
       { status: 404 },
     );
   }

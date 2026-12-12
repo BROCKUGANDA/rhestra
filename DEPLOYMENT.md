@@ -135,6 +135,29 @@ Client wallet awareness: the app probes real CIP-30 extensions
 switch guidance when it differs from the app network (preprod testnet id 0 /
 mainnet id 1). dApps cannot switch a wallet's network programmatically.
 
+### Render (actual production host for rhestra.aiazimara.com)
+
+Render autodeploys on push to `main`. Set these env vars in
+Dashboard → rhestra service → Environment (blueprint `render.yaml` declares
+them as `sync: false`):
+
+| Var | Value |
+|---|---|
+| `RHESTRA_CHAIN_MODE` | `preprod` (blueprint default) |
+| `RHSTRA_OPERATOR_MNEMONIC` | operator wallet 24 words (secret) — **or** put the mnemonic file on the persistent disk at `/data/wallet/mnemonic.txt` (chmod 600) and set `RHSTRA_OPERATOR_WALLET_FILE=/data/wallet/mnemonic.txt` |
+| `KOIOS_PREPROD_KEY` | Koios JWT (same token works for mainnet reads) |
+| `DEMETER_KEY` | Demeter preprod Blockfrost port key |
+| `DEMETER_MAINNET_KEY` / `KOIOS_MAINNET_KEY` | only for mainnet mode |
+| `RHESTRA_TREASURY_ADDRESS` | fee recipient payment address |
+| `NEXT_PUBLIC_SITE_URL` | `https://rhestra.aiazimara.com` |
+
+Without the operator wallet vars, publish/fund/settle routes answer 404
+`not_found` with this list in the message; everything else (reads, billing,
+simulated Visitor demo) works. After setting vars: Manual Deploy → Deploy
+latest commit, then verify the publish gate no longer returns `not_found`.
+Visitor sessions stay in the simulated demo; wallet-connected member+
+sessions get the real on-chain actions (network-checked CIP-30 connect).
+
 ## Update 2026-12-11 — still blocked (see `off-chain/DEPLOY-E2E-REPORT.md`)
 
 Re-hunted credentials across `C:/RHESTRA`, home dirs, `C:/TRACEWARDEN`, and WSL
