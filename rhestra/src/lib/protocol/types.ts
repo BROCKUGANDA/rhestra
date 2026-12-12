@@ -311,6 +311,17 @@ export interface Commitment {
   /** Commitment graph edges. */
   graph: { dependsOn: string[]; blocks: string[] };
   txs: ChainTxRef[];
+  /** Real preprod tx hash once the operator publishes on-chain via
+   *  POST /api/chain/publish. Additive record only: the TS engine state
+   *  machine is unchanged (a Draft stays Draft in-engine until the
+   *  simulated publish transition runs). Absent = never published on-chain. */
+  onchainTxHash?: string;
+  /** Block height of onchainTxHash on preprod, when the provider confirms it. */
+  onchainBlockHeight?: number;
+  /** Wall-clock ms when the on-chain publish was recorded by the server. */
+  onchainPublishedAt?: number;
+  /** Parameterised commitment.spend script address the UTxO was locked at. */
+  onchainScriptAddress?: string;
   /** Monotonic version nonce; every transition consumes it (replay protection). */
   version: number;
   /** Settlement execution nonce; guards double settlement. */

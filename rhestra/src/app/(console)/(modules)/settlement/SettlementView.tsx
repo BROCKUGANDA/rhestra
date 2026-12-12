@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ModuleFrame, callCommitmentAction } from "@/components/ModuleFrame";
 import {
   Badge,
@@ -19,6 +19,7 @@ import { FeedRow } from "@/components/primitives/ToastHost";
 import { formatAsset, formatPct, shortHash, STATUS_META, timeAgo } from "@/lib/protocol/format";
 import type { Commitment, Reservation } from "@/lib/protocol/types";
 import { useAppState } from "@/lib/client/store";
+import { buildSettlementReceipt } from "@/lib/client/settlement-receipt";
 
 export function SettlementView() {
   const { pushToast, playTone, buzz, refresh, can } = useAppState();
@@ -26,6 +27,16 @@ export function SettlementView() {
   const [runnerId, setRunnerId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [wf, setWf] = useState<Record<string, { lines: { rank: number; toLabel: string; role: string; amount: number; note: string }[]; asset: Commitment["asset"]; inputAmount: number; conservation: { input: number; allocated: number; difference: number }; shortfall: boolean }>>({});
+  const [receiptAt, setReceiptAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    setReceiptAt(null);
+  }, [runnerId]);
+
+  const printReceipt = useCallback(() => {
+    setReceiptAt(Date.now());
+    window.setTimeout(() => window.print(), 50);
+  }, []);
 
   const act = useCallback(
     async (id: string, action: string, payload: Record<string, unknown> = {}, tone: "confirm" | "settlement" | "warning" = "confirm") => {
@@ -76,9 +87,11 @@ export function SettlementView() {
           .filter((c) => ["settled", "refunded"].includes(c.status))
           .sort((a, b) => (b.settledAt ?? b.closedAt ?? 0) - (a.settledAt ?? a.closedAt ?? 0));
         const runner = runnerId ? commitById.get(runnerId) ?? null : null;
+        const receipt = runner && receiptAt ? buildSettlementReceipt(runner, wf[runner.id] ?? null, receiptAt) : null;
 
         return (
-          <div>
+          <>
+          <div className="rhestra-screen">
             <PageHeader
               glyph={<ProtocolGlyph name="settlement" size={22} />}
               module="Settlement Network"
@@ -287,9 +300,14 @@ export function SettlementView() {
                     title={`Waterfall · ${runner.id}`}
                     note="Recomputed from live reservations. Execute only from the queue - this is a read-only inspection."
                     action={
-                      <Button size="sm" variant="ghost" onClick={() => setRunnerId(null)}>
-                        Close
-                      </Button>
+                      <>
+                        <Button size="sm" variant="secondary" onClick={printReceipt}>
+                          Print receipt
+                        </Button>{" "}
+                        <Button size="sm" variant="ghost" onClick={() => setRunnerId(null)}>
+                          Close
+                        </Button>
+                      </>
                     }
                   />
                   {wf[runner.id] ? (
@@ -306,6 +324,76 @@ export function SettlementView() {
               ) : null}
             </div>
           </div>
+          {receipt ? (
+            <section className="rhestra-print-receipt hidden print:block" aria-label="Settlement receipt (print)">
+              <div style={{ borderBottom: "2px solid #111318", paddingBottom: 8, marginBottom: 12 }}>
+                <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: 2 }}>{receipt.header}</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{receipt.title}</div>
+                <div>Generated {receipt.generatedAtLabel}</div>
+              </div>
+              <h3 style={{ fontSize: 13, fontWeight: 700, margin: "12px 0 6px" }}>Commitment summary</h3>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <tbody>
+                  {receipt.summary.map((r) => (
+                    <tr key={r.key}>
+                      <td style={{ border: "1px solid #ccc", padding: "4px 8px", fontWeight: 600, width: "38%" }}>{r.key}</td>
+                      <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{r.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <h3 style={{ fontSize: 13, fontWeight: 700, margin: "16px 0 6px" }}>Settlement waterfall</h3>
+              {receipt.waterfall ? (
+                <>
+                  <div>Repayment input: {receipt.waterfall.inputLabel}{receipt.waterfall.shortfall ? " · shortfall" : ""}</div>
+                  {receipt.waterfall.conservationLabel ? <div>{receipt.waterfall.conservationLabel}</div> : null}
+                  <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
+                    <thead>
+                      <tr>
+                        <th style={{ border: "1px solid #ccc", padding: "4px 8px", textAlign: "left" }}>Rank</th>
+                        <th style={{ border: "1px solid #ccc", padding: "4px 8px", textAlign: "left" }}>Recipient</th>
+                        <th style={{ border: "1px solid #ccc", padding: "4px 8px", textAlign: "left" }}>Role</th>
+                        <th style={{ border: "1px solid #ccc", padding: "4px 8px", textAlign: "left" }}>Amount</th>
+                        <th style={{ border: "1px solid #ccc", padding: "4px 8px", textAlign: "left" }}>Note</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {receipt.waterfall.lines.map((l) => (
+                        <tr key={l.rank}>
+                          <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{l.rank}</td>
+                          <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{l.toLabel}</td>
+                          <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{l.role}</td>
+                          <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{l.amountLabel}</td>
+                          <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{l.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              ) : (
+                <div>No waterfall lines were loaded for this receipt. Open “Inspect waterfall” and try again.</div>
+              )}
+              <h3 style={{ fontSize: 13, fontWeight: 700, margin: "16px 0 6px" }}>Transaction hashes</h3>
+              {receipt.txHashes.length > 0 ? (
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <tbody>
+                    {receipt.txHashes.map((t, i) => (
+                      <tr key={`${t.txHash}-${i}`}>
+                        <td style={{ border: "1px solid #ccc", padding: "4px 8px", fontWeight: 600 }}>{t.purpose}</td>
+                        <td style={{ border: "1px solid #ccc", padding: "4px 8px", wordBreak: "break-all" }}>{t.txHash}</td>
+                        <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{t.atLabel}</td>
+                        <td style={{ border: "1px solid #ccc", padding: "4px 8px" }}>{t.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div>No transaction hashes recorded for this commitment.</div>
+              )}
+              <p style={{ marginTop: 16, fontSize: 11 }}>{receipt.footer}</p>
+            </section>
+          ) : null}
+          </>
         );
       }}
     </ModuleFrame>

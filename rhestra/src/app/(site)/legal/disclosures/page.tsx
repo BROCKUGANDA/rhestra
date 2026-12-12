@@ -1,12 +1,19 @@
 import type { Metadata } from "next";
 import { Panel, KV } from "@/components/primitives/ui";
 import { JsonLdScript } from "@/components/seo/JsonLdScript";
-import { buildBreadcrumbJsonLd } from "@/lib/seo";
+import { buildBreadcrumbJsonLd, buildRouteOpenGraph } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Risk & Data Disclosures",
   description: "Honest disclosures: what a blockchain can and cannot verify, oracle and counterparty risk, simulation scope, audit status, and the exact limits of AI agents inside RHESTRA.",
   alternates: { canonical: "/legal/disclosures" },
+  ...buildRouteOpenGraph({
+    path: "/legal/disclosures",
+    title: "Risk & Data Disclosures",
+    description: "Honest disclosures: what a blockchain can and cannot verify, oracle and counterparty risk, simulation scope, audit status, and the exact limits of AI agents inside RHESTRA.",
+    image: "/og-protocol.png",
+    imageAlt: "RHESTRA protocol explained - mechanics, risks and limits, stated directly",
+  }),
 };
 
 export default function DisclosuresPage() {

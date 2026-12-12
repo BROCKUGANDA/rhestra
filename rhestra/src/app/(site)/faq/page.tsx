@@ -4,6 +4,7 @@ import { Panel, PageHeader } from "@/components/primitives/ui";
 import { FAQS } from "@/lib/faq-data";
 import {
   buildBreadcrumbJsonLd,
+  buildRouteOpenGraph,
   buildFaqPageJsonLd,
   serializeJsonLd,
 } from "@/lib/seo";
@@ -13,6 +14,14 @@ export const metadata: Metadata = {
   description:
     "What RHESTRA is, how commitments are funded and settled, what happens on default, whether repayment is guaranteed (it is not), wallet support, fees, and audit status - answered directly.",
   alternates: { canonical: "/faq" },
+  ...buildRouteOpenGraph({
+    path: "/faq",
+    title: "Frequently asked questions",
+    description:
+      "What RHESTRA is, how commitments are funded and settled, what happens on default, whether repayment is guaranteed (it is not), wallet support, fees, and audit status - answered directly.",
+    image: "/og-protocol.png",
+    imageAlt: "RHESTRA protocol explained - mechanics, risks and limits, stated directly",
+  }),
 };
 
 

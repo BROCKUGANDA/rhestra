@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ModuleFrame } from "@/components/ModuleFrame";
 import { CommitmentDetailDrawer } from "@/components/CommitmentDetail";
 import {
@@ -32,6 +32,15 @@ import {
   type CommitmentCategory,
   type RiskCategory,
 } from "@/lib/protocol/types";
+import {
+  createSavedView,
+  filterSetsEqual,
+  loadSavedViews,
+  persistSavedViews,
+  sanitizeFilterSet,
+  type ExchangeFilterSet,
+  type SavedExchangeView,
+} from "@/lib/client/exchange-views";
 
 const CATEGORIES: (CommitmentCategory | "all")[] = [
   "all",
@@ -60,6 +69,46 @@ export function ExchangeView() {
   const [maturity, setMaturity] = useState<string>("all");
   const [minCollateral, setMinCollateral] = useState("110");
   const [sort, setSort] = useState("maturity");
+  const [savedViews, setSavedViews] = useState<SavedExchangeView[]>([]);
+  const [showSaveView, setShowSaveView] = useState(false);
+  const [saveViewName, setSaveViewName] = useState("");
+
+  useEffect(() => {
+    setSavedViews(loadSavedViews());
+  }, []);
+
+  const currentFilters: ExchangeFilterSet = { category, risk, asset, maturity, minCollateral, sort };
+
+  const applySavedView = (view: SavedExchangeView) => {
+    const f = sanitizeFilterSet(view.filters);
+    if (!f) return;
+    setCategory(f.category);
+    setRisk(f.risk);
+    setAsset(f.asset);
+    setMaturity(f.maturity);
+    setMinCollateral(f.minCollateral);
+    setSort(f.sort);
+  };
+
+  const saveCurrentView = () => {
+    const view = createSavedView(saveViewName, currentFilters);
+    if (!view) return;
+    setSavedViews((prev) => {
+      const next = [view, ...prev.filter((v) => !filterSetsEqual(v.filters, view.filters))].slice(0, 24);
+      persistSavedViews(next);
+      return next;
+    });
+    setSaveViewName("");
+    setShowSaveView(false);
+  };
+
+  const deleteSavedView = (id: string) => {
+    setSavedViews((prev) => {
+      const next = prev.filter((v) => v.id !== id);
+      persistSavedViews(next);
+      return next;
+    });
+  };
 
   return (
     <ModuleFrame>
@@ -138,7 +187,7 @@ export function ExchangeView() {
                     ))}
                   </Select>
                 </Field>
-                <Field label="Min. collateral coverage %">
+                <Field label={"Min. collateral coverage\u00A0%"}>
                   <Input
                     inputMode="numeric"
                     value={minCollateral}
@@ -158,6 +207,62 @@ export function ExchangeView() {
                     <option value="size">Sort: largest target</option>
                   </Select>
                 </div>
+              </div>
+              <div className="mt-4 flex flex-col gap-3 border-t border-hairline/60 pt-4 sm:flex-row sm:items-start sm:justify-between">
+                {savedViews.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2" aria-label="Saved filter views">
+                    <span className="text-2xs font-semibold uppercase tracking-wider text-mist">Saved views</span>
+                    {savedViews.map((view) => (
+                      <span
+                        key={view.id}
+                        data-testid="saved-view-chip"
+                        className="inline-flex items-center gap-1 rounded-full border border-hairline bg-alloy/25 py-1 pl-3 pr-1.5 text-xs text-porcelain"
+                      >
+                        <button type="button" onClick={() => applySavedView(view)} className="max-w-[180px] truncate hover:text-ion">
+                          {view.name}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete saved view ${view.name}`}
+                          onClick={() => deleteSavedView(view.id)}
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-mist hover:bg-alloy/60 hover:text-porcelain"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-2xs font-semibold uppercase tracking-wider text-mist">Saved views</span>
+                )}
+                {showSaveView ? (
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveCurrentView();
+                    }}
+                  >
+                    <label htmlFor="exchange-save-view-name" className="sr-only">Name for saved view</label>
+                    <Input
+                      id="exchange-save-view-name"
+                      value={saveViewName}
+                      onChange={(e) => setSaveViewName(e.target.value)}
+                      placeholder="Name this view…"
+                      maxLength={40}
+                      autoFocus
+                      className="w-44"
+                    />
+                    <Button size="sm" type="submit" variant="primary">Save</Button>
+                    <Button size="sm" type="button" variant="ghost" onClick={() => { setShowSaveView(false); setSaveViewName(""); }}>
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => setShowSaveView(true)}>
+                    Save view
+                  </Button>
+                )}
               </div>
             </Panel>
 

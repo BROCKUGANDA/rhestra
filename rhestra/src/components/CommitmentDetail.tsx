@@ -33,6 +33,18 @@ import { useAppState } from "@/lib/client/store";
 import { callCommitmentAction } from "@/components/ModuleFrame";
 import { buildEvidenceBundle, downloadTextFile, evidenceBundleFileName } from "@/lib/client/export";
 
+
+type OnchainPublishState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "disabled" }
+  | { kind: "confirmed"; txHash: string; blockHeight: number | null; explorerUrl: string }
+  | { kind: "failed"; message: string }
+  | { kind: "uncertain"; txHash: string | null; message: string };
+
+function explorerTxUrlOf(txHash: string): string {
+  return `https://preprod.cexplorer.io/tx/${txHash}`;
+}
 /* ------------------------------------------------------------------ */
 
 function WaterfallTabs({ full, partial }: { full: WaterfallPreview; partial: WaterfallPreview }) {
@@ -93,6 +105,7 @@ export function CommitmentDetailDrawer({
   const [fundAmount, setFundAmount] = useState("");
   const [poolId, setPoolId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [onchainState, setOnchainState] = useState<OnchainPublishState>({ kind: "idle" });
 
   const load = useCallback(async () => {
     if (!commitmentId) return;
@@ -119,6 +132,7 @@ export function CommitmentDetailDrawer({
     // Never show the previous commitment while the next one loads.
     setDetail(null);
     setLoadError(null);
+    setOnchainState({ kind: "idle" });
     void load();
   }, [load]);
 
@@ -206,6 +220,86 @@ export function CommitmentDetailDrawer({
     setFundAmount("");
   }, [detail, wallet, fundAmount, poolId, simulate, pushToast, playTone, act]);
 
+  /**
+   * Real preprod publish via POST /api/chain/publish (server operator
+   * wallet signs + submits). Distinct states: pending / confirmed /
+   * failed / uncertain / disabled. A timeout or submit-uncertain
+   * response is NEVER retried automatically — the tx may already be
+   * on-chain; the operator reconciles by tx hash in the explorer.
+   */
+  const publishOnchain = useCallback(async () => {
+    if (!commitmentId || onchainState.kind === "pending") return;
+    setOnchainState({ kind: "pending" });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90_000);
+    try {
+      const res = await fetch("/api/chain/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ commitmentId }),
+        signal: controller.signal,
+      });
+      const data = (await res.json().catch(() => null)) as {
+        txHash?: string | null;
+        blockHeight?: number | null;
+        explorerUrl?: string;
+        error?: string;
+        message?: string;
+      } | null;
+      if (res.status === 404 && data?.error === "not_found") {
+        setOnchainState({ kind: "disabled" });
+        return;
+      }
+      if (res.ok && data?.txHash) {
+        setOnchainState({
+          kind: "confirmed",
+          txHash: data.txHash,
+          blockHeight: data.blockHeight ?? null,
+          explorerUrl: data.explorerUrl ?? `https://preprod.cexplorer.io/tx/${data.txHash}`,
+        });
+        playTone("confirm");
+        buzz();
+        await load();
+        await refresh();
+        return;
+      }
+      if (data?.error === "submit_uncertain") {
+        setOnchainState({
+          kind: "uncertain",
+          txHash: data.txHash ?? null,
+          message:
+            data.message ??
+            "Submission outcome is uncertain — the transaction may already be on-chain. Do not resubmit; reconcile by tx hash in the explorer, then reload.",
+        });
+        playTone("warning");
+        return;
+      }
+      setOnchainState({
+        kind: "failed",
+        message: data?.message ?? `On-chain publish failed (HTTP ${res.status}). Nothing was submitted.`,
+      });
+      playTone("warning");
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === "AbortError";
+      setOnchainState(
+        aborted
+          ? {
+              kind: "uncertain",
+              txHash: null,
+              message:
+                "The publish request timed out, so the outcome is uncertain — the transaction may already be on-chain. " +
+                "Do not resubmit. Reload this commitment shortly; if an on-chain tx hash appears, it landed. Otherwise check the explorer before trying again.",
+            }
+          : {
+              kind: "failed",
+              message: "Network error while submitting the on-chain publish. Nothing is known to have been sent; you may retry.",
+            }
+      );
+      playTone("warning");
+    } finally {
+      clearTimeout(timer);
+    }
+  }, [commitmentId, onchainState.kind, load, refresh, playTone, buzz]);
   const exportBundle = useCallback(() => {
     if (!detail) return;
     const ok = downloadTextFile(
@@ -229,12 +323,113 @@ export function CommitmentDetailDrawer({
   const actionRow = useMemo(() => {
     if (!c) return null;
     switch (c.status) {
-      case "draft":
+      case "draft": {
+        const confirmedTx =
+          onchainState.kind === "confirmed"
+            ? onchainState
+            : c.onchainTxHash
+              ? {
+                  kind: "confirmed" as const,
+                  txHash: c.onchainTxHash,
+                  blockHeight: c.onchainBlockHeight ?? null,
+                  explorerUrl: explorerTxUrlOf(c.onchainTxHash),
+                }
+              : null;
         return (
-          <Button variant="primary" disabled={!can("publish")} title={roleHint("publish")} loading={busy === "publish"} onClick={() => void act("publish")}>
-            Sign & publish commitment
-          </Button>
+          <div className="w-full space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="primary" disabled={!can("publish")} title={roleHint("publish")} loading={busy === "publish"} onClick={() => void act("publish")}>
+                Sign & publish commitment
+              </Button>
+              <Badge tone="mist">simulated</Badge>
+              {!c.onchainTxHash ? (
+                <span className="text-xs text-mist">
+                  App publish is simulated — no on-chain transaction has been submitted yet.
+                </span>
+              ) : null}
+            </div>
+            <div className="rounded-card border border-hairline bg-alloy/25 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="label-micro">On-chain · Cardano preprod</span>
+                {confirmedTx ? <Badge tone="glacier">on-chain</Badge> : null}
+              </div>
+              {confirmedTx ? (
+                <div className="mt-2 space-y-1 text-xs text-mist">
+                  <div>
+                    Published on-chain
+                    {confirmedTx.blockHeight != null ? ` · block ${confirmedTx.blockHeight}` : " · block confirmation pending"}
+                    {" · "}
+                    <span className="num" title={confirmedTx.txHash}>{shortHash(confirmedTx.txHash)}</span>
+                  </div>
+                  <a
+                    href={confirmedTx.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block text-ion underline decoration-ion/40 underline-offset-2 hover:text-porcelain"
+                  >
+                    View transaction on preprod explorer
+                  </a>
+                </div>
+              ) : onchainState.kind === "disabled" ? (
+                <div className="mt-2">
+                  <Button
+                    variant="secondary"
+                    disabled
+                    title="On-chain publishing is not configured on this server (operator wallet absent)."
+                  >
+                    Publish on-chain (preprod)
+                  </Button>
+                  <p className="mt-2 text-xs text-mist">
+                    Not configured on this server — an operator wallet is required. The simulated publish above still works.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <Button
+                    variant="secondary"
+                    disabled={!can("publish") || onchainState.kind === "pending" || onchainState.kind === "uncertain"}
+                    title={
+                      onchainState.kind === "uncertain"
+                        ? "Outcome uncertain — reconcile by tx hash before retrying. Never auto-resubmitted."
+                        : roleHint("publish")
+                    }
+                    loading={onchainState.kind === "pending"}
+                    onClick={() => void publishOnchain()}
+                  >
+                    {onchainState.kind === "pending" ? "Publishing on-chain…" : "Publish on-chain (preprod)"}
+                  </Button>
+                  {onchainState.kind === "failed" ? (
+                    <p className="text-xs text-ember">{onchainState.message}</p>
+                  ) : null}
+                  {onchainState.kind === "uncertain" ? (
+                    <div className="text-xs text-solar">
+                      <p>{onchainState.message}</p>
+                      {onchainState.txHash ? (
+                        <p className="num mt-1" title={onchainState.txHash}>
+                          tx {shortHash(onchainState.txHash)} ·{" "}
+                          <a
+                            href={explorerTxUrlOf(onchainState.txHash)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline decoration-solar/40 underline-offset-2 hover:text-porcelain"
+                          >
+                            check on explorer
+                          </a>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {onchainState.kind === "idle" ? (
+                    <p className="text-xs text-mist">
+                      Locks the collateral at the commitment script on preprod with the server operator wallet (testnet only).
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
         );
+      }
       case "published":
       case "partially_funded":
         return (
@@ -332,7 +527,7 @@ export function CommitmentDetailDrawer({
       default:
         return <div className="text-xs text-mist">This commitment is closed; its history remains auditable.</div>;
     }
-  }, [c, detail, busy, act, fund, fundAmount, poolId, can]);
+  }, [c, detail, busy, act, fund, fundAmount, poolId, can, onchainState, publishOnchain]);
 
   const body = () => {
     if (loading && !detail) return <SkeletonBlock h={480} />;

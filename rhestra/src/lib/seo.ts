@@ -33,6 +33,42 @@ export const SITE_LASTMODIFIED = "2025-12-10";
 /** Robots directive for authenticated/auth surfaces. */
 export const NOINDEX_FOLLOW: Metadata["robots"] = { index: false, follow: true };
 
+export interface RouteOpenGraphInput {
+  path: string;
+  title: string;
+  description: string;
+  /** 1200x630 card under public/, e.g. "/og-exchange.png". */
+  image: string;
+  imageAlt: string;
+}
+
+/**
+ * Per-route Open Graph/Twitter block: canonical og:url plus the route's
+ * branded 1200x630 card (scripts/gen_og_routes.py). Console routes keep
+ * NOINDEX_FOLLOW - these tags only improve link previews when a signed-in
+ * URL is shared; they do not make the route indexable.
+ */
+export function buildRouteOpenGraph({ path, title, description, image, imageAlt }: RouteOpenGraphInput) {
+  const url = absoluteUrl(path);
+  return {
+    openGraph: {
+      type: "website" as const,
+      siteName: "RHESTRA",
+      locale: "en_US",
+      url,
+      title,
+      description,
+      images: [{ url: image, width: 1200, height: 630, alt: imageAlt }],
+    },
+    twitter: {
+      card: "summary_large_image" as const,
+      title,
+      description,
+      images: [image],
+    },
+  };
+}
+
 export interface PublicRoute {
   path: string;
   priority: number;

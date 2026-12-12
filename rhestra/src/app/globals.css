@@ -326,3 +326,35 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Settlement receipt: screen shows the app; print shows only the
+   receipt section (rendered hidden on screen in SettlementView).
+   Visibility hides the app shell/sidebar while the absolutely
+   positioned receipt takes the printed page. */
+@media print {
+  body {
+    background: #fff !important;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .rhestra-print-receipt,
+  .rhestra-print-receipt * {
+    visibility: visible;
+  }
+  .rhestra-print-receipt {
+    display: block !important;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    color: #111318;
+    background: #fff;
+    padding: 16px;
+    font-family: Inter, system-ui, sans-serif;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .rhestra-screen {
+    display: none !important;
+  }
+}
