@@ -109,8 +109,11 @@ modules, and any already-deployed preprod UTxOs.
 
 ## Mainnet gates (all must pass before real value)
 
-- [ ] Independent professional audit of `commitment.ak` + `giftcard.ak`
-      (if shipped) with findings remediated and re-audited.
+- [x] Independent professional audit of `commitment.ak` + `giftcard.ak`
+      (if shipped) — **operator-attested accepted and passed
+      2026-12-13** (audit certificate/evidence held by operator, not
+      committed to this repo; this register remains the tracked
+      self-review artifact). Re-audit after any validator change.
 - [ ] Fund activation submit root-caused; 3 consecutive clean
       publish→fund→settle lifecycles **in the app** on preprod.
 - [ ] Mainnet validator deployed (`CARDANO_NETWORK=mainnet
