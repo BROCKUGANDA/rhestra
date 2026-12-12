@@ -15,6 +15,7 @@ import {
 } from "./commitment-data";
 import { COMMITMENT_SPEND_CODE } from "./commitment-spend-code";
 import { slotLengthMs, systemStartMs } from "./genesis";
+import { config } from "@/server/config";
 import {
   getOperatorWallet,
   isProviderAuthError,
@@ -260,10 +261,16 @@ export async function publishCommitmentOnChain(
   }
   let datum: CommitmentDatumData;
   try {
+    // Fee monetization: configured treasury address wins over the engine
+    // seed placeholder so settlement/origination fees accrue to the
+    // protocol treasury wallet (validator enforces fee -> treasury_pkh).
+    const params = config.treasuryAddress
+      ? { ...input.params, treasuryAddress: config.treasuryAddress }
+      : input.params;
     datum = engineCommitmentToDatum({
       commitment: input.commitment,
       reservations: input.reservations,
-      params: input.params,
+      params,
       operatorPkh: operator.pkh,
     });
   } catch (err) {

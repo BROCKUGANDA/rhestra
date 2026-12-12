@@ -14,6 +14,17 @@
  */
 export const DEFAULT_SYSTEM_START_MS = 1655683200000n;
 export const DEFAULT_SLOT_LENGTH_MS = 1000n;
+/**
+ * Mainnet linearised start (Mesh SLOT_CONFIG_NETWORK.mainnet: zeroTime
+ * 1596059091000 at zeroSlot 4492800, slotLength 1000), expressed in the
+ * same system_start + slot*length form: 1596059091000 - 4492800*1000.
+ */
+export const DEFAULT_MAINNET_SYSTEM_START_MS = 1591566291000n;
+export const DEFAULT_MAINNET_SLOT_LENGTH_MS = 1000n;
+
+export function isMainnetMode(): boolean {
+  return process.env.RHESTRA_CHAIN_MODE?.trim().toLowerCase() === "mainnet";
+}
 
 function envBigInt(name: string, fallback: bigint): bigint {
   const raw = process.env[name]?.trim();
@@ -27,10 +38,12 @@ function envBigInt(name: string, fallback: bigint): bigint {
 }
 
 export function systemStartMs(): bigint {
+  if (isMainnetMode()) return envBigInt("MAINNET_SYSTEM_START_MS", DEFAULT_MAINNET_SYSTEM_START_MS);
   return envBigInt("PREPROD_SYSTEM_START_MS", DEFAULT_SYSTEM_START_MS);
 }
 
 export function slotLengthMs(): bigint {
+  if (isMainnetMode()) return envBigInt("MAINNET_SLOT_LENGTH_MS", DEFAULT_MAINNET_SLOT_LENGTH_MS);
   return envBigInt("PREPROD_SLOT_LENGTH_MS", DEFAULT_SLOT_LENGTH_MS);
 }
 
@@ -47,7 +60,9 @@ export function slotToTimestamp(slot: number): number {
   return Number(systemStartMs() + BigInt(Math.trunc(slot)) * slotLengthMs());
 }
 
-/** Preprod block explorer (cexplorer) transaction page. */
+/** Block explorer (cexplorer) transaction page for the active network. */
 export function explorerTxUrl(txHash: string): string {
-  return `https://preprod.cexplorer.io/tx/${txHash}`;
+  return isMainnetMode()
+    ? `https://cexplorer.io/tx/${txHash}`
+    : `https://preprod.cexplorer.io/tx/${txHash}`;
 }

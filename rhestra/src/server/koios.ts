@@ -44,8 +44,22 @@ export function shouldUseKoiosPreprod(input: {
   chainMode?: string;
 }): boolean {
   const mode = input.chainMode?.trim().toLowerCase();
-  if (mode === "simulated") return false;
+  if (mode === "simulated" || mode === "mainnet") return false;
   return Boolean(input.apiKey?.trim()) || mode === "preprod";
+}
+
+/**
+ * Mainnet selection: only when RHESTRA_CHAIN_MODE is explicitly "mainnet"
+ * (a key alone never silently switches networks). "simulated" always wins.
+ * Koios JWTs are network-agnostic, so the preprod JWT works here too.
+ */
+export function shouldUseKoiosMainnet(input: {
+  apiKey?: string;
+  chainMode?: string;
+}): boolean {
+  const mode = input.chainMode?.trim().toLowerCase();
+  if (mode === "simulated") return false;
+  return mode === "mainnet" && Boolean(input.apiKey?.trim());
 }
 
 /**

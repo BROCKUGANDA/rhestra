@@ -18,6 +18,7 @@ export interface LiveTip {
   slot: number;
   blockHeight: number;
   epoch: number;
+  network?: "preprod" | "mainnet";
 }
 
 export class ChainSim {
@@ -42,10 +43,12 @@ export class ChainSim {
   get isLive(): boolean {
     return this.live !== null;
   }
-  constructor(opts?: { startedAt?: number; baseSlot?: number; baseBlock?: number }) {
+  readonly network: "preprod" | "mainnet";
+  constructor(opts?: { startedAt?: number; baseSlot?: number; baseBlock?: number; network?: "preprod" | "mainnet" }) {
     this.startedAt = opts?.startedAt ?? Date.now();
     this.baseSlot = opts?.baseSlot ?? 64_800_000;
     this.baseBlock = opts?.baseBlock ?? 2_914_405;
+    this.network = opts?.network ?? "preprod";
   }
 
   get slot(): number {
@@ -70,12 +73,13 @@ export class ChainSim {
   }
 
   snapshot(): ChainState {
+    const liveNetwork = this.live?.network ?? this.network;
     return {
-      network: "preprod",
-      mode: this.live ? "preprod" : "simulated",
+      network: liveNetwork,
+      mode: this.live ? liveNetwork : "simulated",
       note: this.live
-        ? "Live preprod tip via Koios (read-only). Transaction refs remain locally simulated until a write adapter lands."
-        : "Local preprod-shaped simulation — live Koios reads are not active (no key/mode set, or the last read failed).",
+        ? `Live ${liveNetwork} tip via Koios (read-only). Transaction refs remain locally simulated until a write adapter lands.`
+        : `Local ${this.network}-shaped simulation — live Koios reads are not active (no key/mode set, or the last read failed).`,
       slot: this.slot,
       blockHeight: this.blockHeight,
       epoch: this.epoch,

@@ -56,15 +56,35 @@ export const config = {
   koiosPreprodKey: optional("KOIOS_PREPROD_KEY"),
   /** Koios preprod base URL (no trailing path); overridable for tests/self-hosted. */
   koiosPreprodUrl: optional("KOIOS_PREPROD_URL") ?? "https://preprod.koios.rest/api/v1",
-  /** RHESTRA_CHAIN_MODE: "preprod" | "simulated" | undefined (default simulated unless a key is set). */
+  /**
+   * Protocol treasury payment address (bech32). Datum `treasury_pkh` (the
+   * settlement/origination fee recipient enforced by the validator) is
+   * derived from it at publish time. Unset => engine seed placeholder =>
+   * operator-pkh fallback in the datum mapper.
+   */
+  treasuryAddress: optional("RHESTRA_TREASURY_ADDRESS"),
+  /**
+   * Koios mainnet API key. Koios JWTs are valid across networks (verified
+   * live 2026-12-12), so this defaults to the preprod JWT; set
+   * KOIOS_MAINNET_KEY only for a separate mainnet registration.
+   */
+  koiosMainnetKey: optional("KOIOS_MAINNET_KEY") ?? optional("KOIOS_PREPROD_KEY"),
+  /** Koios mainnet base URL (no trailing path); overridable for tests/self-hosted. */
+  koiosMainnetUrl: optional("KOIOS_MAINNET_URL") ?? "https://api.koios.rest/api/v1",
+  /** RHESTRA_CHAIN_MODE: "preprod" | "mainnet" | "simulated" | undefined. */
   get chainMode(): string | undefined {
     const v = optional("RHESTRA_CHAIN_MODE")?.toLowerCase();
-    return v === "preprod" || v === "simulated" ? v : undefined;
+    return v === "preprod" || v === "mainnet" || v === "simulated" ? v : undefined;
   },
   /** True when live Koios preprod reads should be attempted (see koios.ts). */
   get useKoiosPreprod(): boolean {
-    if (this.chainMode === "simulated") return false;
+    if (this.chainMode === "simulated" || this.chainMode === "mainnet") return false;
     return Boolean(this.koiosPreprodKey) || this.chainMode === "preprod";
+  },
+  /** True when live Koios mainnet reads should be attempted (see koios.ts). */
+  get useKoiosMainnet(): boolean {
+    if (this.chainMode === "simulated") return false;
+    return Boolean(this.koiosMainnetKey) && this.chainMode === "mainnet";
   },
   /**
    * Demo session issuance (POST /api/session) gate. Default OFF everywhere:

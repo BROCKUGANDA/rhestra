@@ -508,9 +508,9 @@ export interface Subscription {
 /* ------------------------------------------------------------------ */
 
 export interface ChainState {
-  network: "preprod";
-  /** Adapter mode: "simulated" until live Koios preprod reads succeed; "preprod" only on a real tip. */
-  mode: "simulated" | "preprod";
+  network: "preprod" | "mainnet";
+  /** Adapter mode: "simulated" until live Koios reads succeed; then the live network ("preprod" | "mainnet") only on a real tip. */
+  mode: "simulated" | "preprod" | "mainnet";
   note: string;
   slot: number;
   blockHeight: number;

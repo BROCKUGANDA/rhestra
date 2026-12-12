@@ -3,7 +3,7 @@ import path from "path";
 import { buildSeed, type SeedState } from "./seed";
 import { ChainSim } from "./chain";
 import { config } from "./config";
-import { KoiosPreprodReader, shouldUseKoiosPreprod } from "./koios";
+import { KoiosPreprodReader, shouldUseKoiosMainnet, shouldUseKoiosPreprod } from "./koios";
 import { projectStateSnapshotFireAndForget } from "./projection";
 import type { ChainState } from "@/lib/protocol/types";
 
@@ -28,10 +28,21 @@ let koiosReader: KoiosPreprodReader | null = null;
 let lastChainRefreshAt = 0;
 const CHAIN_REFRESH_MS = 20_000;
 
+let koiosNetwork: "preprod" | "mainnet" = "preprod";
+
 function getKoiosReader(): KoiosPreprodReader | null {
+  if (shouldUseKoiosMainnet({ apiKey: config.koiosMainnetKey, chainMode: config.chainMode })) {
+    koiosNetwork = "mainnet";
+    koiosReader ??= new KoiosPreprodReader({
+      baseUrl: config.koiosMainnetUrl,
+      apiKey: config.koiosMainnetKey,
+    });
+    return koiosReader;
+  }
   if (!shouldUseKoiosPreprod({ apiKey: config.koiosPreprodKey, chainMode: config.chainMode })) {
     return null;
   }
+  koiosNetwork = "preprod";
   koiosReader ??= new KoiosPreprodReader({
     baseUrl: config.koiosPreprodUrl,
     apiKey: config.koiosPreprodKey,
@@ -55,7 +66,7 @@ export async function refreshChain(force = false): Promise<ChainState> {
   }
   if (!reader.isRefreshing) lastChainRefreshAt = now;
   const tip = await reader.refresh();
-  if (tip) c.applyLiveTip(tip);
+  if (tip) c.applyLiveTip({ ...tip, network: koiosNetwork });
   else c.clearLiveTip();
   return c.snapshot();
 }
@@ -94,7 +105,7 @@ function load(): SeedState {
       // Validate minimally; reseed on structural mismatch.
       if (parsed?.commitments?.length && parsed?.pools?.length) {
         state = parsed;
-        chain = new ChainSim({ startedAt: parsed.seededAt });
+        chain = new ChainSim({ startedAt: parsed.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
         return state;
       }
       // Valid JSON but not a protocol state: preserve it before reseeding
@@ -107,7 +118,7 @@ function load(): SeedState {
   }
   mkdirSync(DATA_DIR, { recursive: true });
   state = buildSeed();
-  chain = new ChainSim({ startedAt: state.seededAt });
+  chain = new ChainSim({ startedAt: state.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
   persistNow();
   return state;
 }

@@ -31,7 +31,13 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const blueprintPath = resolve(here, "..", "..", "blueprint", "plutus.json");
 
-const NETWORK_ID = 0; // preprod is a testnet (network id 0)
+// CARDANO_NETWORK=mainnet selects mainnet (network id 1, mainnet hosts/keys);
+// anything else stays preprod (network id 0) — the historical default.
+const MAINNET = (process.env.CARDANO_NETWORK ?? "").trim().toLowerCase() === "mainnet";
+const NETWORK_ID = MAINNET ? 1 : 0;
+const NETWORK_NAME = MAINNET ? "mainnet" : "preprod";
+// Mesh KoiosProvider network ids: "preprod" | "api" (mainnet -> api.koios.rest).
+const KOIOS_NETWORK = MAINNET ? "api" : "preprod";
 const LANGUAGE_VERSION = "V3";
 
 function loadBlueprint() {
@@ -87,7 +93,7 @@ function printManifest(blueprint, entries) {
   console.log(`  blueprint:        ${blueprintPath}`);
   console.log(`  title:            ${blueprint.preamble?.title ?? "(unknown)"}`);
   console.log(`  plutusVersion:    ${blueprint.preamble?.plutusVersion ?? "(unknown)"}`);
-  console.log(`  network:          preprod (id ${NETWORK_ID})`);
+    console.log(`    network:        ${NETWORK_NAME} (id ${NETWORK_ID})`);
   console.log(`  validators:       ${entries.length}`);
   for (const e of entries) {
     console.log("");
@@ -120,6 +126,16 @@ function walletWords() {
 }
 
 function providerKey() {
+  if (MAINNET) {
+    // Koios JWT is cross-network (verified live); Demeter mainnet has its own key.
+    return (
+      process.env.KOIOS_MAINNET_KEY?.trim() ||
+      process.env.KOIOS_PREPROD_KEY?.trim() ||
+      process.env.DEMETER_MAINNET_KEY?.trim() ||
+      process.env.DEMETER_API_KEY?.trim() ||
+      null
+    );
+  }
   return (
     process.env.KOIOS_PREPROD_KEY?.trim() ||
     process.env.DEMETER_KEY?.trim() ||
@@ -131,10 +147,13 @@ function providerKey() {
 async function submitDeployments(entries, blueprint) {
   const key = providerKey();
   const words = walletWords();
-  const provider = process.env.KOIOS_PREPROD_KEY
-    ? new KoiosProvider("preprod", key)
+  const useKoios = MAINNET
+    ? Boolean(process.env.KOIOS_MAINNET_KEY?.trim() || process.env.KOIOS_PREPROD_KEY?.trim())
+    : Boolean(process.env.KOIOS_PREPROD_KEY?.trim());
+  const provider = useKoios
+    ? new KoiosProvider(KOIOS_NETWORK, key)
     : new BlockfrostProvider(
-        `https://${key}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+        `https://${key}.cardano-${NETWORK_NAME}.blockfrost-m1.dmtr.host/api/v0`,
       );
   const wallet = new MeshWallet({
     networkId: NETWORK_ID,
@@ -203,7 +222,7 @@ async function main() {
 
   const missing = [];
   if (!walletWords()) missing.push("RHSTRA_PREPROD_MNEMONIC or RHSTRA_PREPROD_WALLET_FILE");
-  if (!providerKey()) missing.push("KOIOS_PREPROD_KEY or DEMETER_KEY");
+  if (!providerKey()) missing.push(MAINNET ? "KOIOS_MAINNET_KEY/KOIOS_PREPROD_KEY or DEMETER_MAINNET_KEY" : "KOIOS_PREPROD_KEY or DEMETER_KEY");
   if (missing.length) {
     console.error(`\nRefusing to submit: missing ${missing.join(", ")}. Nothing sent.`);
     process.exit(2);

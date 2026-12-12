@@ -4,9 +4,11 @@ import { ChainSim } from "@/server/chain";
 import {
   KoiosPreprodReader,
   fetchKoiosTip,
+  shouldUseKoiosMainnet,
   shouldUseKoiosPreprod,
   type FetchFn,
 } from "@/server/koios";
+import { slotToTimestamp, timestampToSlot } from "@/server/chain/genesis";
 
 const TIP_BODY = [
   {
@@ -175,5 +177,45 @@ describe("ChainSim live tip", () => {
     const [a, b] = await Promise.all([reader.refresh(), reader.refresh()]);
     expect(a).toEqual(b);
     expect(calls).toHaveLength(1);
+  });
+
+  it("labels a mainnet live tip as mainnet, never preprod", async () => {
+    const { fetchFn } = jsonFetch(TIP_BODY);
+    const reader = new KoiosPreprodReader({ baseUrl: "https://api.koios.rest/api/v1", fetchFn, sleep: instantSleep });
+    const tip = await reader.refresh();
+    const sim = new ChainSim({ network: "mainnet" });
+    sim.applyLiveTip({ ...tip!, network: "mainnet" });
+    const snap = sim.snapshot();
+    expect(snap.mode).toBe("mainnet");
+    expect(snap.network).toBe("mainnet");
+    expect(snap.note).toMatch(/Live mainnet tip via Koios/);
+  });
+});
+
+describe("shouldUseKoiosMainnet selection", () => {
+  it("requires explicit mainnet mode plus a key", () => {
+    expect(shouldUseKoiosMainnet({ apiKey: "k", chainMode: "mainnet" })).toBe(true);
+    expect(shouldUseKoiosMainnet({ apiKey: "k", chainMode: "preprod" })).toBe(false);
+    expect(shouldUseKoiosMainnet({ apiKey: "k" })).toBe(false);
+    expect(shouldUseKoiosMainnet({ chainMode: "mainnet" })).toBe(false);
+    expect(shouldUseKoiosMainnet({ apiKey: "k", chainMode: "simulated" })).toBe(false);
+  });
+
+  it("preprod selection never fires in mainnet mode", () => {
+    expect(shouldUseKoiosPreprod({ apiKey: "k", chainMode: "mainnet" })).toBe(false);
+  });
+});
+
+describe("genesis slot conversion by network", () => {
+  it("mainnet: Mesh zeroTime/zeroSlot round-trip", () => {
+    const prev = process.env.RHESTRA_CHAIN_MODE;
+    process.env.RHESTRA_CHAIN_MODE = "mainnet";
+    try {
+      expect(slotToTimestamp(4492800)).toBe(1596059091000);
+      expect(timestampToSlot(1596059091000)).toBe(4492800);
+    } finally {
+      if (prev === undefined) delete process.env.RHESTRA_CHAIN_MODE;
+      else process.env.RHESTRA_CHAIN_MODE = prev;
+    }
   });
 });

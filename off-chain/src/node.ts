@@ -20,8 +20,27 @@ const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
 export type Network = keyof typeof NETWORK_IDS;
 
 // Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
+// Current canonical host is dmtr.host (demeter.run alias also answers;
+// dmtr.host verified live 2026-12-12 on preprod + mainnet).
 const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
+  `https://${apiKey}.cardano-${network}.blockfrost-m1.dmtr.host/api/v0`;
+
+/** Per-network Demeter port key: each network has its OWN port + key. */
+function demeterKeyForNetwork(network: Network): { key: string; envName: string } {
+  if (network === "mainnet") {
+    return {
+      key: (process.env.DEMETER_MAINNET_KEY ?? process.env.DEMETER_API_KEY ?? "").trim(),
+      envName: "DEMETER_MAINNET_KEY",
+    };
+  }
+  if (network === "preprod") {
+    return {
+      key: (process.env.DEMETER_KEY ?? process.env.DEMETER_API_KEY ?? "").trim(),
+      envName: "DEMETER_KEY",
+    };
+  }
+  return { key: (process.env.DEMETER_API_KEY ?? "").trim(), envName: "DEMETER_API_KEY" };
+}
 
 // How this project reaches the chain. The choice is driven entirely by the
 // shared ../.env, which is the cardano-init interface contract's connection
@@ -81,8 +100,10 @@ export function loadEnv(
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
+    const { key: apiKey, envName } = demeterKeyForNetwork(
+      network in NETWORK_IDS ? network : "preview",
+    );
+    if (!apiKey) missing.push(`${envName} (or start a local devnet: INDEXER_URL)`);
     provider = {
       kind: "blockfrost",
       url: demeterUrl(network in NETWORK_IDS ? network : "preview", apiKey),

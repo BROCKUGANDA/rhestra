@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import path from "path";
 import {
   BlockfrostProvider,
@@ -94,6 +94,27 @@ export function isOperatorWalletConfigured(): boolean {
   return existsSync(resolveOperatorPath(file));
 }
 
+/**
+ * Best-practice guard: secret files (mnemonic / provider key) must not be
+ * group/world-readable on POSIX filesystems (mode & 0o077). Windows ACLs
+ * are not mode bits, so this is a no-op there — the WSL wallet file keeps
+ * its 0600 mode inside WSL. Throws with the path only, never file contents.
+ */
+export function assertSecretFilePermissions(resolvedPath: string): void {
+  if (process.platform === "win32") return;
+  try {
+    const { mode } = statSync(resolvedPath);
+    if (mode & 0o077) {
+      throw new Error(
+        `Secret file ${resolvedPath} is group/world-readable (mode ${((mode & 0o777).toString(8))}); run: chmod 600 on the file.`
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Secret file")) throw err;
+    // Missing/unreadable file: let the caller's normal not-found handling apply.
+  }
+}
+
 /** Load mnemonic words from env or wallet file. Internal to this module
  *  and the publish service; the returned array must never be logged. */
 export function loadOperatorMnemonicWords(): string[] {
@@ -102,6 +123,7 @@ export function loadOperatorMnemonicWords(): string[] {
   const file = operatorWalletFilePath();
   if (!file) throw new Error("Operator wallet is not configured.");
   const resolved = resolveOperatorPath(file);
+  assertSecretFilePermissions(resolved);
   const raw = readFileSync(resolved, "utf8").trim();
   try {
     const parsed = JSON.parse(raw) as { mnemonic?: unknown };
@@ -126,6 +148,7 @@ export function loadDemeterKey(): string | undefined {
   // evaluation -> wrong ex-units -> ledger refusal on script spends).
   const resolved = file.startsWith("/") ? resolveOperatorPath(file) : resolveOperatorPath(path.normalize(file));
   if (existsSync(resolved)) {
+    assertSecretFilePermissions(resolved);
     const key = readFileSync(resolved, "utf8").trim();
     if (key) return key;
   }
@@ -133,6 +156,27 @@ export function loadDemeterKey(): string | undefined {
 }
 
 export function createOperatorProvider(): { provider: OperatorProvider; kind: OperatorContext["providerKind"] } {
+  // Mainnet (explicit CARDANO_NETWORK=mainnet only): Demeter mainnet port
+  // first (its own per-network key), else Koios mainnet (JWT is cross-network).
+  if (envValue(["CARDANO_NETWORK"])?.trim().toLowerCase() === "mainnet") {
+    const mainnetDemeterKey = envValue(["DEMETER_MAINNET_KEY"]);
+    if (mainnetDemeterKey) {
+      return {
+        provider: new BlockfrostProvider(
+          `https://${mainnetDemeterKey}.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0`
+        ) as unknown as OperatorProvider,
+        kind: "demeter-blockfrost",
+      };
+    }
+    const mainnetKoiosKey = config.koiosMainnetKey;
+    // Mesh's Koios mainnet network id is "api" (-> https://api.koios.rest/api/v1).
+    return {
+      provider: (mainnetKoiosKey
+        ? new KoiosProvider("api", mainnetKoiosKey)
+        : new KoiosProvider("api")) as unknown as OperatorProvider,
+      kind: "koios",
+    };
+  }
   const demeterKey = loadDemeterKey();
   if (demeterKey) {
     // Demeter preprod Blockfrost port: key as first host label (the
