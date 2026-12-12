@@ -103,6 +103,18 @@ function enableWalletEnv() {
 }
 
 beforeAll(() => {
+  const s0 = getState();
+  if (!s0.subscriptions.some((x) => x.orgId === "org_kilifi")) {
+    s0.subscriptions.push({
+      id: "SUB-TEST",
+      orgId: "org_kilifi",
+      planId: "professional",
+      status: "active",
+      startedAt: Date.now(),
+      renewsAt: Date.now() + 30 * 86_400_000,
+    } as never);
+  }
+
   const s = getState();
   const life1 = baseCommitment("CM-LIFE01");
   const life2 = baseCommitment("CM-LIFE02", {

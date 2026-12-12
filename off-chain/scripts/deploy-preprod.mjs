@@ -10,8 +10,11 @@
 //    manifest entry is the unparameterised code and submit skips it)
 // Deployment = one reference-script UTxO per validator (script published
 // on-chain; spending/minting logic itself is exercised by the builders).
-// The --submit path is UNTESTED on this host (no funded wallet/key exists
-// here by design); the dry-run manifest is the validated surface.
+// Deployed live on preprod 2026-12-12: commitment.commitment.spend
+// (parameterised) tx 1e52193c84a16abab0f539917c905d0f52260ecf7090ab3d98244dcf5276e862
+// (block 5521386), script hash 1c7667372a27c2ccf0b12e7a5811ecffb6a929f06c061c39364a8ff3.
+// Giftcard validators are per-instance parameterised and intentionally not
+// deployed unparameterised (scope with RHESTRA_DEPLOY_ONLY).
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -15,6 +15,7 @@ import {
   type OnchainPublishOutcome,
 } from "@/server/chain/publish";
 import { logger } from "@/server/logger";
+import { assertCanPublish, EntitlementError } from "@/server/entitlements";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +91,17 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Forbidden.";
     return NextResponse.json({ error: "forbidden_role", message: msg }, { status: 403 });
+  }
+  try {
+    assertCanPublish(commitment.orgId);
+  } catch (e) {
+    if (e instanceof EntitlementError) {
+      return NextResponse.json(
+        { error: "entitlement_required", code: e.code, message: e.message },
+        { status: 403 }
+      );
+    }
+    throw e;
   }
   if (commitment.status !== "draft") {
     return NextResponse.json(

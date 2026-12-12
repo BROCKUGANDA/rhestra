@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { getState, persist, pushEvent } from "@/server/store";
 import { getPaymentProvider, paymentProviderInfo, PLANS, settleInvoice } from "@/server/payments";
 import { requireCapability } from "@/server/authz";
+import { getEntitlements } from "@/server/entitlements";
 import { readSessionFromRequest } from "@/server/session";
 import { withProtocolLock } from "@/server/lock";
 import { idempotencyKeyOf, findIdempotent, rememberIdempotent } from "@/server/idempotency";
@@ -19,6 +20,7 @@ export async function GET(req: NextRequest) {
     plans: PLANS,
     provider: paymentProviderInfo(),
     subscription: orgId ? s.subscriptions.find((x) => x.orgId === orgId) ?? null : null,
+    entitlements: orgId ? getEntitlements(orgId) : null,
     invoices: orgId ? s.invoices.filter((i) => i.orgId === orgId).sort((a, b) => b.createdAt - a.createdAt) : [],
   });
 }

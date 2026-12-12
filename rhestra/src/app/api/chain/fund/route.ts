@@ -15,6 +15,7 @@ import {
   type FundOnchainOutcome,
 } from "@/server/chain/lifecycle";
 import { logger } from "@/server/logger";
+import { assertPaidPlan, EntitlementError } from "@/server/entitlements";
 
 export const dynamic = "force-dynamic";
 
@@ -83,6 +84,17 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Forbidden.";
     return NextResponse.json({ error: "forbidden_role", message: msg }, { status: 403 });
+  }
+  try {
+    assertPaidPlan(commitment.orgId);
+  } catch (e) {
+    if (e instanceof EntitlementError) {
+      return NextResponse.json(
+        { error: "entitlement_required", code: e.code, message: e.message },
+        { status: 403 }
+      );
+    }
+    throw e;
   }
   if (!commitment.onchainTxHash) {
     return NextResponse.json(

@@ -24,6 +24,12 @@ export interface BillingPlan {
   currency: string;
   interval: "monthly";
   checkout: boolean;
+  /** Included seats (org members); null = unlimited. Enforced via entitlements.ts. */
+  seats: number | null;
+  /** On-chain publish actions per calendar month; null = unlimited. 0 = read-only plan. */
+  monthlyPublishes: number | null;
+  /** Developer Gateway API access (professional+ per feature list). */
+  developerApi: boolean;
   features: string[];
 }
 
@@ -35,6 +41,9 @@ export const PLANS: BillingPlan[] = [
     currency: "USD",
     interval: "monthly",
     checkout: false,
+    seats: 1,
+    monthlyPublishes: 0,
+    developerApi: false,
     features: [
       "Public markets and basic analytics",
       "Read-only registries and graphs",
@@ -48,6 +57,9 @@ export const PLANS: BillingPlan[] = [
     currency: "USD",
     interval: "monthly",
     checkout: true,
+    seats: 5,
+    monthlyPublishes: 50,
+    developerApi: true,
     features: [
       "Advanced portfolio and commitment tools",
       "Full Risk Observatory instrumentation",
@@ -62,6 +74,9 @@ export const PLANS: BillingPlan[] = [
     currency: "USD",
     interval: "monthly",
     checkout: true,
+    seats: 25,
+    monthlyPublishes: 500,
+    developerApi: true,
     features: [
       "Treasury workflows for one organization",
       "Organizational reporting and settlement calendar",
@@ -76,6 +91,9 @@ export const PLANS: BillingPlan[] = [
     currency: "USD",
     interval: "monthly",
     checkout: false,
+    seats: null,
+    monthlyPublishes: null,
+    developerApi: true,
     features: [
       "Dedicated liquidity infrastructure",
       "Custom integrations and SLAs",
