@@ -106,6 +106,8 @@ export function CommitmentDetailDrawer({
   const [poolId, setPoolId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [onchainState, setOnchainState] = useState<OnchainPublishState>({ kind: "idle" });
+  const [onchainFundState, setOnchainFundState] = useState<OnchainPublishState>({ kind: "idle" });
+  const [onchainSettleState, setOnchainSettleState] = useState<OnchainPublishState>({ kind: "idle" });
 
   const load = useCallback(async () => {
     if (!commitmentId) return;
@@ -133,6 +135,8 @@ export function CommitmentDetailDrawer({
     setDetail(null);
     setLoadError(null);
     setOnchainState({ kind: "idle" });
+    setOnchainFundState({ kind: "idle" });
+    setOnchainSettleState({ kind: "idle" });
     void load();
   }, [load]);
 
@@ -300,6 +304,94 @@ export function CommitmentDetailDrawer({
       clearTimeout(timer);
     }
   }, [commitmentId, onchainState.kind, load, refresh, playTone, buzz]);
+
+  /**
+   * Real preprod fund/settle via the server operator wallet. Same
+   * state contract as publishOnchain; a timeout or submit-uncertain
+   * outcome is NEVER retried automatically. Settle sends no explicit
+   * repayment: the server derives full repayment (principal + yield)
+   * from the on-chain datum, exactly as the validator requires.
+   */
+  const driveOnchain = useCallback(
+    async (
+      kind: "fund" | "settle",
+      state: OnchainPublishState,
+      setState: (s: OnchainPublishState) => void,
+    ) => {
+      if (!commitmentId || state.kind === "pending") return;
+      setState({ kind: "pending" });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 240_000);
+      try {
+        const res = await fetch(kind === "fund" ? "/api/chain/fund" : "/api/chain/settle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ commitmentId }),
+          signal: controller.signal,
+        });
+        const data = (await res.json().catch(() => null)) as {
+          txHash?: string | null;
+          blockHeight?: number | null;
+          explorerUrl?: string;
+          error?: string;
+          message?: string;
+        } | null;
+        if (res.status === 404 && data?.error === "not_found") {
+          setState({ kind: "disabled" });
+          return;
+        }
+        if ((res.ok || res.status === 409) && data?.txHash) {
+          setState({
+            kind: "confirmed",
+            txHash: data.txHash,
+            blockHeight: data.blockHeight ?? null,
+            explorerUrl: data.explorerUrl ?? `https://preprod.cexplorer.io/tx/${data.txHash}`,
+          });
+          playTone("confirm");
+          buzz();
+          await load();
+          await refresh();
+          return;
+        }
+        if (data?.error === "submit_uncertain") {
+          setState({
+            kind: "uncertain",
+            txHash: data.txHash ?? null,
+            message:
+              data.message ??
+              "Submission outcome is uncertain — the transaction may already be on-chain. Do not resubmit; reconcile by tx hash in the explorer, then reload.",
+          });
+          playTone("warning");
+          return;
+        }
+        setState({
+          kind: "failed",
+          message: data?.message ?? `On-chain ${kind} failed (HTTP ${res.status}). Nothing was submitted.`,
+        });
+        playTone("warning");
+      } catch (err) {
+        const aborted = err instanceof DOMException && err.name === "AbortError";
+        setState(
+          aborted
+            ? {
+                kind: "uncertain",
+                txHash: null,
+                message:
+                  `The on-chain ${kind} request timed out, so the outcome is uncertain — the transaction may already be on-chain. ` +
+                  "Do not resubmit. Reload this commitment shortly; if an on-chain tx hash appears, it landed. Otherwise check the explorer before trying again.",
+              }
+            : {
+                kind: "failed",
+                message: `Network error while submitting the on-chain ${kind}. Nothing is known to have been sent; you may retry.`,
+              },
+        );
+        playTone("warning");
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    [commitmentId, load, refresh, playTone, buzz],
+  );
   const exportBundle = useCallback(() => {
     if (!detail) return;
     const ok = downloadTextFile(
@@ -319,6 +411,128 @@ export function CommitmentDetailDrawer({
 
   const roleHint = (action: Parameters<typeof can>[0]) =>
     can(action) ? undefined : `Requires role: ${action} - switch identity in the top bar`;
+
+  // Per-action on-chain lifecycle panel (fund/settle). Badges are
+  // per-action on purpose: a publish tx never implies funded/settled
+  // on-chain, and the engine actions above stay labelled simulated.
+  const lifecycleRow = (
+    label: string,
+    capability: Parameters<typeof can>[0],
+    state: OnchainPublishState,
+    kind: "fund" | "settle",
+    setState: (s: OnchainPublishState) => void,
+    doneTxHash: string | undefined,
+    doneBlockHeight: number | undefined,
+    prerequisite: boolean,
+    prerequisiteHint: string,
+    extraTxHash?: string,
+  ) => {
+    const confirmed =
+      state.kind === "confirmed"
+        ? state
+        : doneTxHash
+          ? { kind: "confirmed" as const, txHash: doneTxHash, blockHeight: doneBlockHeight ?? null, explorerUrl: explorerTxUrlOf(doneTxHash) }
+          : null;
+    return (
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-porcelain">{label}</span>
+          {confirmed ? <Badge tone="glacier">{kind} on-chain</Badge> : <Badge tone="mist">simulated in app</Badge>}
+        </div>
+        {confirmed ? (
+          <div className="space-y-1 text-xs text-mist">
+            <div>
+              {confirmed.blockHeight != null ? `block ${confirmed.blockHeight}` : "block confirmation pending"}
+              {" · "}
+              <span className="num" title={confirmed.txHash}>{shortHash(confirmed.txHash)}</span>
+            </div>
+            <a href={confirmed.explorerUrl} target="_blank" rel="noreferrer" className="inline-block text-ion underline decoration-ion/40 underline-offset-2 hover:text-porcelain">
+              View transaction on preprod explorer
+            </a>
+            {extraTxHash ? (
+              <div>
+                prepare tx{" "}
+                <a href={explorerTxUrlOf(extraTxHash)} target="_blank" rel="noreferrer" className="num text-ion underline decoration-ion/40 underline-offset-2 hover:text-porcelain" title={extraTxHash}>
+                  {shortHash(extraTxHash)}
+                </a>
+              </div>
+            ) : null}
+          </div>
+        ) : !prerequisite ? (
+          <p className="text-xs text-mist">{prerequisiteHint}</p>
+        ) : state.kind === "disabled" ? (
+          <div>
+            <Button variant="secondary" disabled title="On-chain actions are not configured on this server (operator wallet absent).">
+              {kind === "fund" ? "Fund on-chain (preprod)" : "Settle on-chain (preprod)"}
+            </Button>
+            <p className="mt-1 text-xs text-mist">Not configured on this server — an operator wallet is required.</p>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <Button
+              variant="secondary"
+              disabled={!can(capability) || state.kind === "pending" || state.kind === "uncertain"}
+              title={state.kind === "uncertain" ? "Outcome uncertain — reconcile by tx hash before retrying. Never auto-resubmitted." : roleHint(capability)}
+              loading={state.kind === "pending"}
+              onClick={() => void driveOnchain(kind, state, setState)}
+            >
+              {state.kind === "pending" ? `${kind === "fund" ? "Funding" : "Settling"} on-chain…` : kind === "fund" ? "Fund on-chain (preprod)" : "Settle on-chain (preprod)"}
+            </Button>
+            {state.kind === "failed" ? <p className="text-xs text-ember">{state.message}</p> : null}
+            {state.kind === "uncertain" ? (
+              <div className="text-xs text-solar">
+                <p>{state.message}</p>
+                {state.txHash ? (
+                  <p className="num mt-1" title={state.txHash}>
+                    tx {shortHash(state.txHash)} ·{" "}
+                    <a href={explorerTxUrlOf(state.txHash)} target="_blank" rel="noreferrer" className="underline decoration-solar/40 underline-offset-2 hover:text-porcelain">
+                      check on explorer
+                    </a>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const lifecyclePanel = !c ? null : (
+    <div className="w-full rounded-card border border-hairline bg-alloy/25 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="label-micro">On-chain lifecycle · Cardano preprod</span>
+      </div>
+      <p className="mt-1 text-xs text-mist">
+        Engine state stays simulated until an indexer reconciles it; each badge below names only the action actually submitted on-chain.
+      </p>
+      <div className="mt-3 space-y-4">
+        {lifecycleRow(
+          "Fund",
+          "fund",
+          onchainFundState,
+          "fund",
+          setOnchainFundState,
+          c.onchainFundTxHash,
+          c.onchainFundBlockHeight,
+          Boolean(c.onchainTxHash),
+          "Publish on-chain first — there is no script UTxO to fund yet.",
+        )}
+        {lifecycleRow(
+          "Settle",
+          "settle_execute",
+          onchainSettleState,
+          "settle",
+          setOnchainSettleState,
+          c.onchainSettleTxHash,
+          c.onchainSettleBlockHeight,
+          Boolean(c.onchainFundTxHash),
+          "Fund on-chain first — settlement needs a Funded script UTxO. Repayment is derived server-side as principal + provider yield from the on-chain datum.",
+          c.onchainPrepareTxHash,
+        )}
+      </div>
+    </div>
+  );
 
   const actionRow = useMemo(() => {
     if (!c) return null;
@@ -427,13 +641,16 @@ export function CommitmentDetailDrawer({
                 </div>
               )}
             </div>
+            {lifecyclePanel}
           </div>
         );
       }
       case "published":
       case "partially_funded":
         return (
-          <div className="w-full rounded-card border border-hairline bg-alloy/25 p-4">
+          <div className="w-full space-y-3">
+            {lifecyclePanel}
+            <div className="w-full rounded-card border border-hairline bg-alloy/25 p-4">
             <div className="label-micro">Fund this commitment (Journey B)</div>
             <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
               <Field label={`Allocation (${c.asset === "ada" ? "ADA" : "tUSDM"})`} hint={`Remaining capacity ${formatAsset(c.targetAmount - c.fundedAmount, c.asset)}`}>
@@ -461,10 +678,13 @@ export function CommitmentDetailDrawer({
               </div>
             </div>
           </div>
+            </div>
         );
       case "funded":
         return (
-          <div className="flex flex-wrap gap-2">
+          <div className="w-full space-y-3">
+            {lifecyclePanel}
+            <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
               disabled={!can("attest_repayment")}
@@ -487,6 +707,7 @@ export function CommitmentDetailDrawer({
               Force maturity check
             </Button>
           </div>
+            </div>
         );
       case "settling":
         return (
@@ -527,7 +748,7 @@ export function CommitmentDetailDrawer({
       default:
         return <div className="text-xs text-mist">This commitment is closed; its history remains auditable.</div>;
     }
-  }, [c, detail, busy, act, fund, fundAmount, poolId, can, onchainState, publishOnchain]);
+  }, [c, detail, busy, act, fund, fundAmount, poolId, can, onchainState, publishOnchain, onchainFundState, onchainSettleState, driveOnchain, lifecyclePanel]);
 
   const body = () => {
     if (loading && !detail) return <SkeletonBlock h={480} />;

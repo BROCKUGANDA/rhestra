@@ -120,7 +120,11 @@ export function loadDemeterKey(): string | undefined {
   if (fromEnv) return fromEnv;
   const file =
     envValue(["RHESTRA_DEMETER_KEY_FILE"]) ?? DEFAULT_DEMETER_KEY_FILE;
-  const resolved = resolveOperatorPath(path.normalize(file));
+  // Do NOT path.normalize a POSIX /home/... path on Windows first: it
+  // rewrites separators to "\" and defeats resolveOperatorPath's WSL
+  // UNC mapping, silently falling back to keyless Koios (no Plutus
+  // evaluation -> wrong ex-units -> ledger refusal on script spends).
+  const resolved = file.startsWith("/") ? resolveOperatorPath(file) : resolveOperatorPath(path.normalize(file));
   if (existsSync(resolved)) {
     const key = readFileSync(resolved, "utf8").trim();
     if (key) return key;

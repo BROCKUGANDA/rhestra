@@ -248,6 +248,7 @@ export const RISK_LABEL: Record<RiskCategory, string> = {
 export interface ChainTxRef {
   purpose:
     | "publish"
+    | "onchain_publish"
     | "collateral_lock"
     | "fund"
     | "settle_prepare"
@@ -322,6 +323,27 @@ export interface Commitment {
   onchainPublishedAt?: number;
   /** Parameterised commitment.spend script address the UTxO was locked at. */
   onchainScriptAddress?: string;
+  /** Real preprod fund tx (CompleteFunding/FundCommitment spend) via
+   *  POST /api/chain/fund. Additive record only; absent = not funded on-chain. */
+  onchainFundTxHash?: string;
+  onchainFundBlockHeight?: number;
+  onchainFundedAt?: number;
+  /** PrepareSettle tx hash when the on-chain settle was prepared. */
+  onchainPrepareTxHash?: string;
+  /** Real preprod ExecuteSettle tx via POST /api/chain/settle. */
+  onchainSettleTxHash?: string;
+  onchainSettleBlockHeight?: number;
+  onchainSettledAt?: number;
+  /** Deterministic waterfall summary recorded at on-chain settle (lovelace). */
+  onchainWaterfallSummary?: {
+    repaymentLovelace: number;
+    feeLovelace: number;
+    penaltyLovelace: number;
+    principalLovelace: number;
+    yieldLovelace: number;
+    residualLovelace: number;
+    collateralLovelace: number;
+  };
   /** Monotonic version nonce; every transition consumes it (replay protection). */
   version: number;
   /** Settlement execution nonce; guards double settlement. */

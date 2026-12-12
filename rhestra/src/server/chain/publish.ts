@@ -150,7 +150,7 @@ export const defaultBuildAndSubmit: BuildAndSubmit = async ({ operator, datum, c
 
 /** BuiltTx.txHash is present on Mesh v2 builds after submit; read it via
  *  a narrowing guard rather than an unchecked cast at the call site. */
-function builtTxHash(built: BuiltTx): string | undefined {
+export function builtTxHash(built: BuiltTx): string | undefined {
   if (built && typeof built === "object" && "txHash" in built) {
     const v = built.txHash;
     return typeof v === "string" && v ? v : undefined;
@@ -158,7 +158,7 @@ function builtTxHash(built: BuiltTx): string | undefined {
   return undefined;
 }
 
-function builtFeeLovelace(built: BuiltTx): number {
+export function builtFeeLovelace(built: BuiltTx): number {
   if (built && typeof built === "object" && "fee" in built) {
     const n = Number(built.fee);
     return Number.isFinite(n) && n > 0 ? n : 0;
@@ -167,7 +167,7 @@ function builtFeeLovelace(built: BuiltTx): number {
 }
 
 
-function sanitize(err: unknown): string {
+export function sanitize(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   // Never echo anything key-shaped back to the client.
   return msg.replace(/[A-Za-z0-9_-]{40,}/g, "[redacted]").slice(0, 600);
@@ -203,7 +203,7 @@ function sleep(ms: number): Promise<void> {
   return promise;
 }
 
-function providerFetchTxInfo(provider: OperatorContext["provider"]): TxInfoFetcher {
+export function providerFetchTxInfo(provider: OperatorContext["provider"]): TxInfoFetcher {
   return (txHash: string) => {
     if (provider && typeof provider === "object" && "fetchTxInfo" in provider) {
       const fn = provider.fetchTxInfo;
@@ -211,6 +211,27 @@ function providerFetchTxInfo(provider: OperatorContext["provider"]): TxInfoFetch
     }
     return Promise.reject(new Error("provider has no fetchTxInfo"));
   };
+}
+
+/** Bounded block-confirmation poll shared by publish + lifecycle steps. */
+export async function pollForBlock(
+  fetchTxInfo: TxInfoFetcher,
+  txHash: string,
+  attempts = 6,
+  delayMs = 5000,
+): Promise<BlockInfo> {
+  let block: BlockInfo = { blockHeight: null, slot: null };
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const info = normalizeTxInfo(await fetchTxInfo(txHash));
+      if (info.blockHeight != null) return info;
+      block = info;
+    } catch {
+      /* not indexed yet */
+    }
+    if (i < attempts - 1 && delayMs > 0) await sleep(delayMs);
+  }
+  return block;
 }
 
 export interface OnchainPublishOutcome {

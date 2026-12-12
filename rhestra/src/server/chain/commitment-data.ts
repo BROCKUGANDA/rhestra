@@ -285,3 +285,310 @@ export function assertSettlementScale(d: CommitmentDatumData): void {
     );
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Redeemers, datum decode, waterfall mirror, fund/settle plans       */
+/* (app-side mirrors of off-chain/src/commitment-data.ts + the plan    */
+/*  halves of CommitmentContract.fundCommitment/completeFunding/     */
+/*  prepareSettle/executeSettle in off-chain/src/commitment.ts)       */
+/* ------------------------------------------------------------------ */
+
+export const REDEEMER_INDEX = {
+  PublishCommitment: 0,
+  FundCommitment: 1,
+  CompleteFunding: 2,
+  PrepareSettle: 3,
+  ExecuteSettle: 4,
+} as const;
+export type LifecycleRedeemerName = keyof typeof REDEEMER_INDEX;
+
+export type CommitmentRedeemerData =
+  | { name: "PublishCommitment" }
+  | { name: "FundCommitment" | "CompleteFunding"; providerPkh: string; amount: bigint; yieldBps: bigint; poolId: string }
+  | { name: "PrepareSettle" | "ExecuteSettle"; repaymentInput: bigint };
+
+export function encodeRedeemer(r: CommitmentRedeemerData): Data {
+  const idx = REDEEMER_INDEX[r.name];
+  switch (r.name) {
+    case "FundCommitment":
+    case "CompleteFunding":
+      return mConStr(idx, [r.providerPkh, r.amount, r.yieldBps, r.poolId]);
+    case "PrepareSettle":
+    case "ExecuteSettle":
+      return mConStr(idx, [r.repaymentInput]);
+    default:
+      return mConStr(idx, []);
+  }
+}
+
+// Mesh deserializes Plutus data as {constructor, fields} / {bytes} /
+// {int} / {list}; narrowed here (mirrors off-chain decodeDatum).
+type ConStrData = { constructor: number | bigint; fields: Data[] };
+const asConStr = (d: Data): ConStrData => d as unknown as ConStrData;
+const dField = (d: Data, i: number): Data => asConStr(d).fields[i]!;
+const dBytes = (d: Data): string => (d as unknown as { bytes?: string }).bytes ?? String(d);
+const dInt = (d: Data): bigint => BigInt((d as unknown as { int: bigint | number }).int);
+const dBool = (d: Data): boolean => Number(asConStr(d).constructor) === 1;
+function dList(d: Data): Data[] {
+  if (typeof d === "object" && d !== null && "list" in d) {
+    const list = (d as unknown as { list: unknown }).list;
+    if (Array.isArray(list)) return list as Data[];
+  }
+  throw new OnchainMappingError("decodeDatum: expected Plutus list field");
+}
+
+const STATUS_BY_INDEX: CommitmentStatusName[] = [
+  "Draft", "Published", "PartiallyFunded", "Funded", "Expired",
+  "Settling", "Settled", "Disputed", "Recovery", "Refunded",
+];
+
+export function decodeReservationData(d: Data): ReservationData {
+  return {
+    providerPkh: dBytes(dField(d, 0)),
+    amount: dInt(dField(d, 1)),
+    yieldBps: dInt(dField(d, 2)),
+    poolId: dBytes(dField(d, 3)),
+  };
+}
+
+export function decodeDatum(d: Data): CommitmentDatumData {
+  const statusIdx = Number(asConStr(dField(d, 11)).constructor);
+  const status = STATUS_BY_INDEX[statusIdx];
+  if (!status) throw new OnchainMappingError(`decodeDatum: unknown status index ${statusIdx}`);
+  return {
+    id: dBytes(dField(d, 0)),
+    originatorPkh: dBytes(dField(d, 1)),
+    beneficiaryPkh: dBytes(dField(d, 2)),
+    oraclePkh: dBytes(dField(d, 3)),
+    arbitratorPkh: dBytes(dField(d, 4)),
+    treasuryPkh: dBytes(dField(d, 5)),
+    assetPolicy: dBytes(dField(d, 6)),
+    assetName: dBytes(dField(d, 7)),
+    targetAmount: dInt(dField(d, 8)),
+    fundedAmount: dInt(dField(d, 9)),
+    returnedAmount: dInt(dField(d, 10)),
+    status,
+    opensSlot: Number(dInt(dField(d, 12))),
+    closesSlot: Number(dInt(dField(d, 13))),
+    maturitySlot: Number(dInt(dField(d, 14))),
+    collateralAmount: dInt(dField(d, 15)),
+    collateralPolicy: dBytes(dField(d, 16)),
+    collateralName: dBytes(dField(d, 17)),
+    collateralRequiredBps: dInt(dField(d, 18)),
+    collateralReleased: dBool(dField(d, 19)),
+    settlementFeeBps: dInt(dField(d, 20)),
+    originationFeeBps: dInt(dField(d, 21)),
+    providerYieldBps: dInt(dField(d, 22)),
+    minCommitment: dInt(dField(d, 23)),
+    disputeBond: dInt(dField(d, 24)),
+    bondPaid: dBool(dField(d, 25)),
+    evidenceHash: dBytes(dField(d, 26)),
+    version: dInt(dField(d, 27)),
+    settlementNonce: dInt(dField(d, 28)),
+    settlementConsumed: dBool(dField(d, 29)),
+    plannedRepayment: dInt(dField(d, 30)),
+    penaltyBps: dInt(dField(d, 31)),
+    reservations: dList(dField(d, 32)).map(decodeReservationData),
+  };
+}
+
+/** Engine commitment id -> datum id hex (UTF-8 hex, as in engineCommitmentToDatum). */
+export function commitmentIdToDatumId(commitmentId: string): string {
+  return hexOfUtf8(commitmentId);
+}
+
+/* Waterfall mirror: byte-for-byte the off-chain computeWaterfall math,
+ * which the TS engine waterfall (src/server/waterfall.ts) implements. */
+export interface PayoutLineData { toPkh: string; amount: bigint }
+export interface WaterfallSplitData {
+  fee: bigint; penalty: bigint; principalPool: bigint; yieldPool: bigint;
+  remainder: bigint; principalLines: PayoutLineData[]; yieldLines: PayoutLineData[];
+}
+const bpsOf = (amount: bigint, bps: bigint): bigint => (amount * bps) / 10_000n;
+export const principalDueOf = (rs: ReservationData[]): bigint => rs.reduce((s, r) => s + r.amount, 0n);
+export const yieldDueOf = (rs: ReservationData[]): bigint => rs.reduce((s, r) => s + bpsOf(r.amount, r.yieldBps), 0n);
+export const fullRepaymentOf = (rs: ReservationData[]): bigint => principalDueOf(rs) + yieldDueOf(rs);
+
+function linesFromShares(rs: ReservationData[], shares: bigint[], residue: bigint): PayoutLineData[] {
+  const lines: PayoutLineData[] = [];
+  rs.forEach((r, i) => {
+    const amount = (shares[i] ?? 0n) + (i === 0 ? residue : 0n);
+    if (amount > 0n) lines.push({ toPkh: r.providerPkh, amount });
+  });
+  return lines;
+}
+
+export function computeWaterfallMirror(
+  rs: ReservationData[], repaymentInput: bigint, settlementFeeBps: bigint, penaltyBps: bigint,
+): WaterfallSplitData {
+  if (repaymentInput < 0n) throw new OnchainMappingError("repayment_input must be >= 0");
+  if (settlementFeeBps + penaltyBps > 10_000n) throw new OnchainMappingError("settlement_fee_bps + penalty_bps exceeds 10_000");
+  const fee = bpsOf(repaymentInput, settlementFeeBps);
+  const penalty = bpsOf(repaymentInput, penaltyBps);
+  const remaining = repaymentInput - fee - penalty;
+  const pd = principalDueOf(rs);
+  const yd = yieldDueOf(rs);
+  const principalPool = remaining < pd ? remaining : pd;
+  const afterPrincipal = remaining - principalPool;
+  const yieldPool = afterPrincipal < yd ? afterPrincipal : yd;
+  const principalShares = rs.map((r) => (pd === 0n ? 0n : (r.amount * principalPool) / pd));
+  const yieldShares = rs.map((r) => (pd === 0n ? 0n : (r.amount * yieldPool) / pd));
+  const sum = (xs: bigint[]) => xs.reduce((s, x) => s + x, 0n);
+  return {
+    fee, penalty, principalPool, yieldPool,
+    remainder: remaining - principalPool - yieldPool,
+    principalLines: linesFromShares(rs, principalShares, principalPool - sum(principalShares)),
+    yieldLines: linesFromShares(rs, yieldShares, yieldPool - sum(yieldShares)),
+  };
+}
+
+/** Engine reservations -> datum reservations (operator-pkh fallback mapper kept local to caller). */
+export function engineReservationsToData(reservations: Reservation[], operatorPkh: string): ReservationData[] {
+  return reservations.map((r) => ({
+    providerPkh: operatorPkh,
+    amount: BigInt(Math.trunc(r.amount)),
+    yieldBps: BigInt(Math.trunc(r.yieldBps)),
+    poolId: r.poolId ? hexOfUtf8(r.poolId) : "",
+  }));
+}
+
+/** Required full repayment from engine reservations (active only), integer lovelace. */
+export function engineFullRepayment(reservations: Reservation[]): bigint {
+  let total = 0n;
+  for (const r of reservations.filter((x) => x.status === "active")) {
+    if (!Number.isSafeInteger(r.amount) || !Number.isSafeInteger(r.yieldBps)) {
+      throw new OnchainMappingError(`Reservation ${r.id} amount/yieldBps must be safe integers.`, "invalid_amount");
+    }
+    const amt = BigInt(r.amount);
+    total += amt + (amt * BigInt(r.yieldBps)) / 10_000n;
+  }
+  return total;
+}
+
+/* Fund plan (mirror of off-chain fundPlan). ADA only: continuing value
+ * lovelace grows by the funded amount. */
+export interface FundPlan {
+  next: CommitmentDatumData;
+  redeemer: CommitmentRedeemerData;
+  completing: boolean;
+  reservation: ReservationData;
+}
+export function planFund(
+  d: CommitmentDatumData,
+  funding: { providerPkh: string; amount: bigint; yieldBps: bigint; poolId?: string },
+): FundPlan {
+  if (!["Published", "PartiallyFunded"].includes(d.status)) {
+    throw new OnchainMappingError(`fundCommitment: commitment is ${d.status}, expected Published|PartiallyFunded`, "invalid_onchain_state");
+  }
+  if (funding.amount <= 0n) throw new OnchainMappingError("fundCommitment: amount must be > 0", "invalid_amount");
+  if (funding.yieldBps < 0n) throw new OnchainMappingError("fundCommitment: yield_bps must be >= 0", "invalid_amount");
+  const fundedAfter = d.fundedAmount + funding.amount;
+  if (fundedAfter > d.targetAmount) {
+    throw new OnchainMappingError(`fundCommitment: funded ${fundedAfter} exceeds target ${d.targetAmount}`, "invalid_amount");
+  }
+  const completing = fundedAfter === d.targetAmount;
+  const reservation: ReservationData = {
+    providerPkh: funding.providerPkh, amount: funding.amount, yieldBps: funding.yieldBps, poolId: funding.poolId ?? "",
+  };
+  const next: CommitmentDatumData = {
+    ...d,
+    status: completing ? "Funded" : "PartiallyFunded",
+    fundedAmount: fundedAfter,
+    version: d.version + 1n,
+    reservations: [...d.reservations, reservation],
+  };
+  return {
+    next, completing, reservation,
+    redeemer: completing
+      ? { name: "CompleteFunding", providerPkh: funding.providerPkh, amount: funding.amount, yieldBps: funding.yieldBps, poolId: funding.poolId ?? "" }
+      : { name: "FundCommitment", providerPkh: funding.providerPkh, amount: funding.amount, yieldBps: funding.yieldBps, poolId: funding.poolId ?? "" },
+  };
+}
+
+/** Publish-spend plan (Draft -> Published), mirror of publishCommitment guards. */
+export function planActivate(d: CommitmentDatumData): { next: CommitmentDatumData; redeemer: CommitmentRedeemerData } {
+  if (d.status !== "Draft") {
+    throw new OnchainMappingError(`publishCommitment: commitment is ${d.status}, expected Draft`, "invalid_onchain_state");
+  }
+  if (d.targetAmount <= 0n) throw new OnchainMappingError("publishCommitment: target must be > 0");
+  if (d.collateralAmount <= 0n) throw new OnchainMappingError("publishCommitment: collateral must be locked");
+  if (d.collateralAmount * 10_000n < d.collateralRequiredBps * d.targetAmount) {
+    throw new OnchainMappingError("publishCommitment: collateral coverage below required bps");
+  }
+  if (!d.evidenceHash) throw new OnchainMappingError("publishCommitment: evidence hash required");
+  if (d.assetPolicy === "" && d.assetName === "" && d.targetAmount < d.minCommitment) {
+    throw new OnchainMappingError("publishCommitment: target below min_commitment");
+  }
+  if (!(d.opensSlot < d.closesSlot)) throw new OnchainMappingError("publishCommitment: opens_slot must precede closes_slot");
+  assertSettlementScale(d);
+  return {
+    next: { ...d, status: "Published", version: d.version + 1n },
+    redeemer: { name: "PublishCommitment" },
+  };
+}
+
+/** PrepareSettle plan (Funded -> Settling, locked nonce = next version). */
+export function planPrepareSettle(
+  d: CommitmentDatumData, repaymentInput: bigint,
+): { next: CommitmentDatumData; redeemer: CommitmentRedeemerData } {
+  if (d.status !== "Funded") {
+    throw new OnchainMappingError(`prepareSettle: commitment is ${d.status}, expected Funded`, "invalid_onchain_state");
+  }
+  if (repaymentInput <= 0n) throw new OnchainMappingError("prepareSettle: repayment_input must be > 0", "invalid_amount");
+  assertSettlementScale(d);
+  return {
+    next: {
+      ...d, status: "Settling", version: d.version + 1n,
+      settlementNonce: d.version + 1n, settlementConsumed: false, plannedRepayment: repaymentInput,
+    },
+    redeemer: { name: "PrepareSettle", repaymentInput },
+  };
+}
+
+export interface SettlePayout { kind: "fee" | "penalty" | "principal" | "yield" | "collateral" | "bond" | "remainder"; toPkh: string; amount: bigint }
+
+/** ExecuteSettle plan (Settling -> paid out). Repayment is re-derived as
+ *  fullRepayment(reservations) exactly as the validator/off-chain builder do. */
+export function planExecuteSettle(d: CommitmentDatumData): {
+  redeemer: CommitmentRedeemerData; repayment: bigint; waterfall: WaterfallSplitData; payouts: SettlePayout[];
+} {
+  if (d.status !== "Settling") {
+    throw new OnchainMappingError(`executeSettle: commitment is ${d.status}, expected Settling`, "invalid_onchain_state");
+  }
+  if (d.settlementConsumed) throw new OnchainMappingError("executeSettle: settlement nonce already consumed", "invalid_onchain_state");
+  if (d.settlementNonce <= 0n) throw new OnchainMappingError("executeSettle: no prepared settlement nonce", "invalid_onchain_state");
+  const repayment = fullRepaymentOf(d.reservations);
+  const waterfall = computeWaterfallMirror(d.reservations, repayment, d.settlementFeeBps, d.penaltyBps);
+  const payouts: SettlePayout[] = [];
+  if (waterfall.fee > 0n) payouts.push({ kind: "fee", toPkh: d.treasuryPkh, amount: waterfall.fee });
+  if (waterfall.penalty > 0n) payouts.push({ kind: "penalty", toPkh: d.treasuryPkh, amount: waterfall.penalty });
+  for (const l of waterfall.principalLines) payouts.push({ kind: "principal", toPkh: l.toPkh, amount: l.amount });
+  for (const l of waterfall.yieldLines) payouts.push({ kind: "yield", toPkh: l.toPkh, amount: l.amount });
+  if (d.collateralAmount > 0n && !d.collateralReleased) payouts.push({ kind: "collateral", toPkh: d.originatorPkh, amount: d.collateralAmount });
+  if (d.bondPaid && d.disputeBond > 0n) payouts.push({ kind: "bond", toPkh: d.arbitratorPkh, amount: d.disputeBond });
+  if (waterfall.remainder > 0n) payouts.push({ kind: "remainder", toPkh: d.originatorPkh, amount: waterfall.remainder });
+  return { redeemer: { name: "ExecuteSettle", repaymentInput: repayment }, repayment, waterfall, payouts };
+}
+
+/** Numeric waterfall summary recorded on the engine commitment (lovelace). */
+export interface OnchainWaterfallSummary {
+  repaymentLovelace: number; feeLovelace: number; penaltyLovelace: number;
+  principalLovelace: number; yieldLovelace: number; residualLovelace: number; collateralLovelace: number;
+}
+export function summarizeWaterfall(d: CommitmentDatumData, repayment: bigint): OnchainWaterfallSummary {
+  const wf = computeWaterfallMirror(d.reservations, repayment, d.settlementFeeBps, d.penaltyBps);
+  const num = (b: bigint): number => {
+    const n = Number(b);
+    if (!Number.isSafeInteger(n)) throw new OnchainMappingError("Waterfall amount exceeds safe integer range.", "invalid_amount");
+    return n;
+  };
+  return {
+    repaymentLovelace: num(repayment),
+    feeLovelace: num(wf.fee),
+    penaltyLovelace: num(wf.penalty),
+    principalLovelace: num(wf.principalPool),
+    yieldLovelace: num(wf.yieldPool),
+    residualLovelace: num(wf.remainder),
+    collateralLovelace: num(d.collateralAmount > 0n && !d.collateralReleased ? d.collateralAmount : 0n),
+  };
+}
