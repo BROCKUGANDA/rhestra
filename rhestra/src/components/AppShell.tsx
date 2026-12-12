@@ -85,6 +85,7 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
     discoverWallets,
     connectWallet,
     walletState,
+    walletMismatch,
     disconnectWallet,
     wallet,
     simulate,
@@ -94,6 +95,13 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
   useEffect(() => {
     if (open) void discoverWallets(simulate);
   }, [open, simulate, discoverWallets]);
+
+  const [detectedExts, setDetectedExts] = useState<string[]>([]);
+  useEffect(() => {
+    const cardano =
+      (window as unknown as { cardano?: Record<string, unknown> }).cardano ?? {};
+    setDetectedExts(Object.keys(cardano));
+  }, []);
 
   const failed = ["rejected", "unavailable", "wrong_network", "timeout"].includes(walletState);
 
@@ -170,15 +178,16 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
               </div>
               {walletState === "wrong_network" ? (
                 <div className="mt-2 flex flex-wrap gap-1.5 text-2xs">
-                  <span className="rounded-full border border-solar/40 bg-solar/10 px-2 py-0.5 text-solar">Wallet: mainnet · network id 1</span>
-                  <span className="rounded-full border border-hairline px-2 py-0.5 text-mist">RHESTRA expects: preprod · network id 0</span>
+                  <span className="rounded-full border border-solar/40 bg-solar/10 px-2 py-0.5 text-solar">Wallet: {walletMismatch?.actual === 1 ? "mainnet" : "testnet"} · network id {walletMismatch?.actual ?? 1}</span>
+                  <span className="rounded-full border border-hairline px-2 py-0.5 text-mist">RHESTRA expects: {walletMismatch?.expected === 1 ? "mainnet" : "preprod"} · network id {walletMismatch?.expected ?? 0}</span>
                 </div>
               ) : null}
               <p className="mt-1 text-xs leading-relaxed text-mist">
                 {walletState === "rejected" &&
                   "The CIP-30 enable() request was declined in the wallet. Nothing was signed or submitted; no state changed."}
                 {walletState === "wrong_network" &&
-                  "Switch the wallet to Cardano Preprod and retry. A transaction built for the wrong network would fail evaluation, so connection stops here — before anything is signed."}
+                  (walletMismatch?.guidance ??
+                    "Switch the wallet to Cardano Preprod and retry — connection stops here before anything is signed.")}
                 {walletState === "timeout" &&
                   "The provider did not answer within the timeout window. Retry, or check the wallet extension."}
                 {walletState === "unavailable" &&
@@ -204,7 +213,7 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
                   </span>
                   <span className="flex-1">
                     <span className="block text-[13px] font-medium text-porcelain">
-                      {w.name} <span className="text-mist">(simulated)</span>
+                      {w.name}{" "}<span className="text-mist">{detectedExts.includes(w.apiName) ? "extension detected" : "(simulated)"}</span>
                     </span>
                     <span className="num block text-2xs text-mist">
                       {formatAsset(w.balanceLovelace, "ada", { compact: true })} · CIP-30

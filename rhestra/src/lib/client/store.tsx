@@ -12,6 +12,7 @@ import React, {
 import type { ChainState, ProtocolEvent, WalletDescriptor } from "@/lib/protocol/types";
 import type { ProtocolSnapshot } from "@/lib/protocol/api";
 import { can, type CapabilityAction, type Role } from "@/lib/protocol/rbac";
+import { evaluateWalletNetwork, hexAddressToBech32, type AppNetwork } from "@/lib/client/wallet-network";
 
 /* ------------------------------------------------------------------ */
 /* Session (RBAC identity, separate from the wallet)                   */
@@ -35,6 +36,8 @@ export { can };
 /* ------------------------------------------------------------------ */
 
 export interface WalletSession {
+  /** True when backed by a real CIP-30 extension (vs simulated descriptor). */
+  real?: boolean;
   walletId: string;
   walletName: string;
   address: string;
@@ -91,6 +94,7 @@ interface AppState {
   discoverWallets: (mode: SimulateMode) => Promise<WalletDescriptor[]>;
   connectWallet: (walletId: string, mode: SimulateMode) => Promise<boolean>;
   disconnectWallet: () => void;
+  walletMismatch: { actual: number; expected: number; guidance: string } | null;
   simulate: SimulateMode;
   setSimulate: (m: SimulateMode) => void;
   soundOn: boolean;
@@ -114,6 +118,96 @@ export function useAppState(): AppState {
   return v;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Real CIP-30 wallet connect (extension present -> network-checked    */
+/* real connection; absent -> null so the simulated path runs).        */
+/* ------------------------------------------------------------------ */
+
+const CIP30_API_NAMES: Record<string, string> = {
+  nami: "nami",
+  eternl: "eternl",
+  lace: "lace",
+  vespr: "vespr",
+};
+
+type RealConnectResult =
+  | { kind: "connected"; connection: WalletSession }
+  | { kind: "wrong_network"; actual: number; expected: number; guidance: string }
+  | { kind: "rejected" }
+  | null;
+
+async function tryRealCip30Connect(
+  walletId: string,
+  expectedNet: AppNetwork
+): Promise<RealConnectResult> {
+  if (typeof window === "undefined") return null;
+  const apiName = CIP30_API_NAMES[walletId];
+  if (!apiName) return null;
+  const ext = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<unknown> }> }).cardano?.[apiName];
+  if (!ext?.enable) return null;
+  let cip30: {
+    getNetworkId?: () => Promise<number>;
+    getUsedAddresses?: () => Promise<string[]>;
+    getRewardAddresses?: () => Promise<string[]>;
+    getBalance?: () => Promise<string>;
+  };
+  try {
+    cip30 = (await Promise.race([
+      ext.enable(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("cip30-timeout")), 8000)),
+    ])) as typeof cip30;
+  } catch {
+    return { kind: "rejected" };
+  }
+  let actual = -1;
+  try {
+    actual = (await cip30.getNetworkId?.()) ?? -1;
+  } catch {
+    return null;
+  }
+  const ev = evaluateWalletNetwork(actual, expectedNet);
+  if (!ev.ok) {
+    return { kind: "wrong_network", actual, expected: ev.expected, guidance: ev.guidance };
+  }
+  let address = "";
+  let stakeAddress = "";
+  let balanceLovelace = 0;
+  try {
+    const used = await cip30.getUsedAddresses?.();
+    if (used?.[0]) address = hexAddressToBech32(used[0], "payment", actual);
+    const rewards = await cip30.getRewardAddresses?.();
+    if (rewards?.[0]) stakeAddress = hexAddressToBech32(rewards[0], "stake", actual);
+    const balHex = await cip30.getBalance?.();
+    if (balHex) {
+      const cst = await import("@meshsdk/core-cst");
+      const val = cst.deserializeValue(balHex) as unknown as
+        | { unit: string; quantity: string }[]
+        | { coin?: string | number | bigint; lovelace?: string | number };
+      const lovelace = Array.isArray(val)
+        ? val.find((a) => a.unit === "lovelace")?.quantity
+        : val?.coin ?? val?.lovelace;
+      balanceLovelace = Number(lovelace ?? 0);
+    }
+  } catch {
+    // Partial info is fine: network already verified.
+  }
+  const walletName = walletId.charAt(0).toUpperCase() + walletId.slice(1);
+  return {
+    kind: "connected",
+    connection: {
+      walletId,
+      walletName,
+      address,
+      stakeAddress,
+      networkId: actual,
+      balanceLovelace,
+      balanceTusdm: 0,
+      real: true,
+    },
+  };
+}
+
 let toastId = 1;
 
 export function AppStateProvider({
@@ -133,6 +227,7 @@ export function AppStateProvider({
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [wallet, setWallet] = useState<WalletSession | null>(null);
   const [walletState, setWalletState] = useState<WalletUiState>("disconnected");
+  const [walletMismatch, setWalletMismatch] = useState<{ actual: number; expected: number; guidance: string } | null>(null);
   const [wallets, setWallets] = useState<WalletDescriptor[]>([]);
   const [simulate, setSimulateState] = useState<SimulateMode>("normal");
   const [soundOn, setSoundOnState] = useState(false);
@@ -397,10 +492,65 @@ export function AppStateProvider({
   buzzRef.current = buzz;
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+
+  const upgradeSessionIfVisitor = useCallback(async (walletName: string) => {
+    if (sessionRef.current && sessionRef.current.role !== "visitor") return;
+    try {
+      const res2 = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "member", label: `${walletName} member` }),
+      });
+      if (res2.ok) {
+        const d2 = await res2.json();
+        if (d2.ok) setSession(d2.session);
+      }
+    } catch {
+      // Wallet stays connected; identity can be set from the top bar.
+    }
+  }, []);
 
   const connectWallet = useCallback(
     async (walletId: string, mode: SimulateMode) => {
       setWalletState("connecting");
+      setWalletMismatch(null);
+      // Real CIP-30 extension present? Use it (network-checked) instead of
+      // the simulated descriptor. No extension -> simulated path below.
+      const expectedNet: AppNetwork =
+        snapshotRef.current?.chain?.network === "mainnet" ? "mainnet" : "preprod";
+      const real = await tryRealCip30Connect(walletId, expectedNet);
+      if (real?.kind === "wrong_network") {
+        setWalletState("wrong_network");
+        setWalletMismatch({ actual: real.actual, expected: real.expected, guidance: real.guidance });
+        pushToast({ title: "Wallet on the wrong network", detail: real.guidance, tone: "error" });
+        playToneRef.current?.("warning");
+        return false;
+      }
+      if (real?.kind === "rejected") {
+        setWalletState("rejected");
+        pushToast({
+          title: "Wallet connection failed",
+          detail: "The CIP-30 enable() request was declined in the wallet. Nothing was signed or submitted.",
+          tone: "error",
+        });
+        playToneRef.current?.("warning");
+        return false;
+      }
+      if (real?.kind === "connected") {
+        setWallet(real.connection);
+        setWalletState("connected");
+        pushToast({
+          title: `${real.connection.walletName} connected on ${expectedNet}`,
+          detail: (real.connection.address || "address unavailable").slice(0, 24) + "\u2026",
+          tone: "success",
+        });
+        playToneRef.current?.("confirm");
+        buzzRef.current?.();
+        await upgradeSessionIfVisitor(real.connection.walletName);
+        return true;
+      }
       try {
         const res = await fetch("/api/wallet", {
           method: "POST",
@@ -439,21 +589,7 @@ export function AppStateProvider({
         // Connecting a wallet implies an organization identity for RBAC.
         // (No side effects inside a state updater: StrictMode may invoke
         // updaters twice, which would double-issue the session.)
-        if (!sessionRef.current) {
-          try {
-            const res2 = await fetch("/api/session", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ role: "member", label: `${data.connection.walletName} member` }),
-            });
-            if (res2.ok) {
-              const d2 = await res2.json();
-              if (d2.ok) setSession(d2.session);
-            }
-          } catch {
-            // Wallet stays connected; identity can be set from the top bar.
-          }
-        }
+        await upgradeSessionIfVisitor(data.connection.walletName);
         return true;
       } catch {
         setWalletState("unavailable");
@@ -504,6 +640,7 @@ export function AppStateProvider({
       discoverWallets,
       connectWallet,
       disconnectWallet,
+      walletMismatch,
       simulate,
       setSimulate,
       soundOn,

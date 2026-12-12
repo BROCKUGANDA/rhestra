@@ -114,6 +114,27 @@ fill in tx hashes + blocks here.
    from `C:/RHESTRA/off-chain`, then record hashes/blocks above and run the
    lifecycle in `off-chain/E2E-REPORT.md`.
 
+## App server on-chain enablement (`rhestra.aiazimara.com`)
+
+Publish/fund routes return 404 `not_found` ("not configured on this server")
+until the app container has an operator wallet. On the VPS
+(`infrastructure/rhestra/`):
+
+1. `mkdir -p wallet && cp <mnemonic.txt> wallet/rhestra-mnemonic.txt && chmod 600 wallet/rhestra-mnemonic.txt`
+   (mounted read-only at `/run/secrets/`; `RHSTRA_OPERATOR_WALLET_FILE` is
+   already set in compose.yml).
+2. Ensure `infrastructure/rhestra/.env` (compose `env_file`) contains:
+   `KOIOS_PREPROD_KEY`, `DEMETER_KEY`, `RHESTRA_CHAIN_MODE=preprod`,
+   `RHESTRA_TREASURY_ADDRESS` (fee recipient; defaults to operator pkh).
+3. `docker compose up -d` in `infrastructure/rhestra/`, then verify:
+   `curl -s -X POST https://rhestra.aiazimara.com/api/chain/publish -d '{"commitmentId":"CM-KILIFI"}'`
+   must no longer answer `not_found` (next gates are session/org, then publish).
+
+Client wallet awareness: the app probes real CIP-30 extensions
+(`window.cardano.*`) on connect, reads `getNetworkId()`, and blocks with
+switch guidance when it differs from the app network (preprod testnet id 0 /
+mainnet id 1). dApps cannot switch a wallet's network programmatically.
+
 ## Update 2026-12-11 — still blocked (see `off-chain/DEPLOY-E2E-REPORT.md`)
 
 Re-hunted credentials across `C:/RHESTRA`, home dirs, `C:/TRACEWARDEN`, and WSL

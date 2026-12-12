@@ -131,6 +131,14 @@ export function signAndSubmit(params: {
   amountLovelace: number;
   purpose: string;
 }): { ok: true; txHash: string; feeLovelace: number } | { ok: false; code: string; message: string } {
+  if (params.mode === "wrong_network") {
+    return {
+      ok: false,
+      code: "wrong_network",
+      message:
+        "Wallet is on mainnet; RHESTRA expects preprod (network id 0). Switch the wallet network and retry — nothing was signed.",
+    };
+  }
   const FEE = 174_833;
   const MIN_UTXO = 1_000_000;
   if (params.mode === "insufficient_ada") {

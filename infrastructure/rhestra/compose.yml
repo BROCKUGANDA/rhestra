@@ -34,6 +34,7 @@ services:
     environment:
       NODE_ENV: production
       RHESTRA_CHAIN_MODE: preprod
+      RHSTRA_OPERATOR_WALLET_FILE: /run/secrets/rhestra-mnemonic.txt
       NEXT_PUBLIC_SITE_URL: https://rhestra.aiazimara.com
       NEXT_TELEMETRY_DISABLED: "1"
     ports:
@@ -41,6 +42,7 @@ services:
     volumes:
       - ./app:/app
       - ./data:/app/.data
+      - ./wallet:/run/secrets:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

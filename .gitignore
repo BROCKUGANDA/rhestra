@@ -9,3 +9,5 @@ off-chain/dist/
 .env
 !.env.example
 off-chain/.env.local
+# Operator wallet secret (server-only mount, never commit)
+infrastructure/rhestra/wallet/
