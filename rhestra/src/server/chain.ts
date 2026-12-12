@@ -78,7 +78,7 @@ export class ChainSim {
       network: liveNetwork,
       mode: this.live ? liveNetwork : "simulated",
       note: this.live
-        ? `Live ${liveNetwork} tip via Koios (read-only). Transaction refs remain locally simulated until a write adapter lands.`
+        ? `Live ${liveNetwork} tip via Koios. On-chain writes go through the operator-wallet builders (publish/fund/settle) when configured; unconfigured deployments stay read-only.`
         : `Local ${this.network}-shaped simulation — live Koios reads are not active (no key/mode set, or the last read failed).`,
       slot: this.slot,
       blockHeight: this.blockHeight,
