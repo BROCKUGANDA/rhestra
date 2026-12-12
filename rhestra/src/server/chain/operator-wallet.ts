@@ -188,18 +188,63 @@ export function loadDemeterKey(): string | undefined {
   return undefined;
 }
 
+/**
+ * Failover wrapper (Cardano production guidance: Mesh has no built-in
+ * multi-provider, so compose behind IFetcher/ISubmitter). Read methods
+ * (`fetch*`) try the primary provider and fall through to the fallback
+ * on ANY error (including auth — a bad Demeter key should degrade to
+ * keyless Koios reads, not outage). Writes (`submitTx`, evaluators,
+ * listeners) always stay on the primary: silently submitting through a
+ * second provider would break the submit-uncertain reconciliation
+ * contract (the tx hash would exist on a backend we do not poll the
+ * same way). Latest protocol parameters are cached 30s (slow-changing
+ * read; cuts a call from most builds).
+ */
+export function withProviderFailover(primary: OperatorProvider, fallback: OperatorProvider): OperatorProvider {
+  let ppCache: { at: number; value: unknown } | null = null;
+  return new Proxy(primary, {
+    get(target, prop) {
+      const val = Reflect.get(target, prop, target);
+      if (typeof val !== "function") return val;
+      if (prop === "fetchProtocolParameters") {
+        return async (...args: unknown[]) => {
+          if (args.length === 0 && ppCache && Date.now() - ppCache.at < 30_000) {
+            return structuredClone(ppCache.value);
+          }
+          const v = await (val as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+          if (args.length === 0) ppCache = { at: Date.now(), value: v };
+          return v;
+        };
+      }
+      if (typeof prop !== "string" || !prop.startsWith("fetch")) {
+        return (val as (...a: unknown[]) => unknown).bind(target);
+      }
+      return async (...args: unknown[]) => {
+        try {
+          return await (val as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        } catch (err) {
+          log.warn("provider read failed, falling back", { method: prop, detail: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160) });
+          const fb = Reflect.get(fallback, prop, fallback);
+          if (typeof fb !== "function") throw err;
+          return await (fb as (...a: unknown[]) => Promise<unknown>).apply(fallback, args);
+        }
+      };
+    },
+  }) as OperatorProvider;
+}
+
 export function createOperatorProvider(): { provider: OperatorProvider; kind: OperatorContext["providerKind"] } {
   // Mainnet (explicit CARDANO_NETWORK=mainnet only): Demeter mainnet port
   // first (its own per-network key), else Koios mainnet (JWT is cross-network).
   if (operatorNetworkMode() === "mainnet") {
     const mainnetDemeterKey = envValue(["DEMETER_MAINNET_KEY"]);
     if (mainnetDemeterKey) {
-      return {
-        provider: new BlockfrostProvider(
-          `https://${mainnetDemeterKey}.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0`
-        ) as unknown as OperatorProvider,
-        kind: "demeter-blockfrost",
-      };
+      const primary = new BlockfrostProvider(
+        `https://${mainnetDemeterKey}.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0`
+      ) as unknown as OperatorProvider;
+      const fbKey = config.koiosMainnetKey;
+      const fallback = (fbKey ? new KoiosProvider("api", fbKey) : new KoiosProvider("api")) as unknown as OperatorProvider;
+      return { provider: withProviderFailover(primary, fallback), kind: "demeter-blockfrost" };
     }
     const mainnetKoiosKey = config.koiosMainnetKey;
     // Mesh's Koios mainnet network id is "api" (-> https://api.koios.rest/api/v1).
@@ -214,12 +259,12 @@ export function createOperatorProvider(): { provider: OperatorProvider; kind: Op
   if (demeterKey) {
     // Demeter preprod Blockfrost port: key as first host label (the
     // documented Mesh route; Mesh BlockfrostProvider sends no key header).
-    return {
-      provider: new BlockfrostProvider(
-        `https://${demeterKey}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`
-      ) as unknown as OperatorProvider,
-      kind: "demeter-blockfrost",
-    };
+    const primary = new BlockfrostProvider(
+      `https://${demeterKey}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`
+    ) as unknown as OperatorProvider;
+    const fbKey = config.koiosPreprodKey;
+    const fallback = (fbKey ? new KoiosProvider("preprod", fbKey) : new KoiosProvider("preprod")) as unknown as OperatorProvider;
+    return { provider: withProviderFailover(primary, fallback), kind: "demeter-blockfrost" };
   }
   const koiosKey = config.koiosPreprodKey;
   const provider = koiosKey

@@ -124,3 +124,50 @@ modules, and any already-deployed preprod UTxOs.
 - [ ] Backup/restore drill for the JSON store + accounts registry;
       Render persistent disk attached (state currently ephemeral
       without it).
+
+## Production checklist mapping (Cardano Developer Portal, docs as of 2026-12-12)
+
+Source: "Going to Production" + "Connecting to the Chain" curriculum pages
+(attached by operator). Each item maps to Rhestra evidence:
+
+- **Validators tested exhaustively** — `aiken check` 51 checks pass
+  (incl. negative tests); fuzzing/property tests not yet added (gap).
+  Worst-case script cost measured: mem 1.31M / 16.5M budget (8%).
+- **Off-chain code tested** — 161 vitest cases (builders, routes,
+  lifecycle with mocked providers); full flow rehearsed on Preprod
+  repeatedly, incl. one complete app-route lifecycle landing
+  (publish/fund/prepare/execute, blocks 5521912–5521978).
+- **Security reviewed; audit** — this register (self-review, checklist
+  classes worked: double-satisfaction via ref-bound continuing outputs,
+  datum hijacking via full-address+datum pinning, value conservation,
+  signer-per-branch, collateral preservation). External audit pending.
+- **Keys server-side only** — operator mnemonic + provider keys are
+  server env only; frontend holds no keys (`NEXT_PUBLIC_*` carries only
+  the site URL / optional Paystack public key). Operator duties ride
+  the backend-submit pattern; user wallets sign in-browser (CIP-30).
+- **Retry-safe transactions** — rebuilds re-read chain state
+  (status-aware resolve), submit errors categorized by stage
+  (`PublishError` stages), `submit_uncertain` reconciles by tx hash
+  before surfacing; idempotent resume proven (fund#2 after uncertain).
+- **Provider hardening** — Demeter (primary, submits+evaluates) with
+  Koios read-failover (`withProviderFailover`: `fetch*` falls through
+  on any error, protocol params cached 30s). Self-hosted node/Kupo not
+  justified at current scale (hosted query API + managed platform is
+  the documented production-backend shape); revisit when throughput
+  or trust requirements change.
+- **Transaction chaining** — available optimization, NOT yet used:
+  fund's activate→complete and settle's prepare→execute currently wait
+  for block confirmation between steps (~20–60s each). Chaining
+  (spending the known `txid#index` output pre-confirmation) would
+  remove those waits; deferred deliberately until submit reliability
+  is boring — chaining amplifies first-link failures.
+- **Hydra** — assessed, not applicable: Heads need a fixed known set
+  with unanimous snapshots; Rhestra commitments are open-set,
+  low-frequency value settlement. L1 finality is the product.
+- **On-ramp** — operator-sponsored transactions already remove the
+  "no ADA" barrier for publish/fund (operator pays fees); browser
+  wallets via CIP-30. WaaS/social login not needed for the operator
+  model.
+- **Atomic-swap tutorial / stake-pool operation** — reference material
+  only; different primitive (escrow commitments, not swaps) and no
+  pool operation in scope.
