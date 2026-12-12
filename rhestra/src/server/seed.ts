@@ -1036,6 +1036,40 @@ export function buildSeed(now = Date.now()): SeedState {
         startedAt: past(21),
         renewsAt: future(9),
       },
+      // Demo orgs carry active subscriptions so publish/fund entitlement
+      // gates pass in local/demo state (mirrors payments settleInvoice).
+      {
+        id: "SUB-KILIFI01",
+        orgId: "org_kilifi",
+        planId: "professional",
+        status: "active",
+        startedAt: past(30),
+        renewsAt: future(15),
+      },
+      {
+        id: "SUB-AMANI01",
+        orgId: "org_amani",
+        planId: "professional",
+        status: "active",
+        startedAt: past(12),
+        renewsAt: future(20),
+      },
+      {
+        id: "SUB-HORIZON01",
+        orgId: "org_horizon",
+        planId: "business",
+        status: "active",
+        startedAt: past(60),
+        renewsAt: future(10),
+      },
+      {
+        id: "SUB-SOLARA01",
+        orgId: "org_solara",
+        planId: "professional",
+        status: "active",
+        startedAt: past(8),
+        renewsAt: future(22),
+      },
     ],
     txCounter: txSeedCounter,
   };
