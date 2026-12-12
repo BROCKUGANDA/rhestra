@@ -24,6 +24,10 @@ export async function GET() {
       koiosPreprodKeySet: Boolean(config.koiosPreprodKey),
       demeterKeySet: Boolean(process.env.DEMETER_KEY?.trim() || process.env.DEMETER_API_KEY?.trim()),
       treasuryAddressSet: Boolean(config.treasuryAddress),
+      // Names only (never values): catches misspellings / wrong-service sets.
+      envNamesPresent: Object.keys(process.env)
+        .filter((k) => /OPERATOR|MNEMONIC|KOIOS|DEMETER|TREASURY/i.test(k))
+        .sort(),
     },
   });
 }
