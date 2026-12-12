@@ -17,7 +17,7 @@ COPY rhestra ./
 # NEXT_PUBLIC_* is inlined at build time. If Render doesn't pass it as a
 # build arg, set it via `docker build --build-arg NEXT_PUBLIC_SITE_URL=...`
 # (or accept the localhost canonical default — cosmetic only, app boots).
-ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
 RUN npm run build && npm prune --omit=dev
 
