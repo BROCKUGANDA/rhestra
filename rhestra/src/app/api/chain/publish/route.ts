@@ -15,6 +15,7 @@ import {
   type OnchainPublishOutcome,
 } from "@/server/chain/publish";
 import { logger } from "@/server/logger";
+import { commitmentEventEmail } from "@/server/email";
 import { assertCanPublish, EntitlementError } from "@/server/entitlements";
 
 export const dynamic = "force-dynamic";
@@ -233,6 +234,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  void commitmentEventEmail("published", {
+    id: commitmentId,
+    title: getCommitment(commitmentId)?.title ?? commitmentId,
+    orgId: getCommitment(commitmentId)?.orgId ?? "",
+    orgName: getCommitment(commitmentId)?.orgName,
+    txHash: result.txHash,
+  }).catch(() => {});
   log.info("commitment published on-chain", {
     commitmentId,
     blockHeight: block.blockHeight ?? undefined,

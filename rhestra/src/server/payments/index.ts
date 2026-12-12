@@ -5,6 +5,7 @@ import { logger } from "@/server/logger";
 import type { PaymentProvider } from "./types";
 import { PaystackProvider } from "./paystack";
 import { SandboxPaymentProvider } from "./sandbox";
+import { invoicePaidEmail } from "@/server/email";
 
 /**
  * Provider selection and plan catalog.
@@ -152,6 +153,7 @@ export function settleInvoice(reference: string, paidAt = Date.now()): { settled
   });
   persist();
   log.info("invoice settled", { reference, orgId: invoice.orgId });
+  void invoicePaidEmail(invoice).catch(() => {});
   return { settled: true, alreadyPaid: false };
 }
 

@@ -5,6 +5,7 @@ import { readSessionFromRequest, type SessionPayload } from "@/server/session";
 import { clientIp, rateLimit } from "@/server/rate-limit";
 import { withProtocolLock } from "@/server/lock";
 import { getCommitment, getReservations } from "@/server/engine";
+import { commitmentEventEmail } from "@/server/email";
 import { getState, persist, pushEvent } from "@/server/store";
 import { explorerTxUrl } from "@/server/chain/genesis";
 import { isOperatorWalletConfigured } from "@/server/chain/operator-wallet";
@@ -228,6 +229,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  void commitmentEventEmail("settled", {
+    id: commitmentId,
+    title: getCommitment(commitmentId)?.title ?? commitmentId,
+    orgId: getCommitment(commitmentId)?.orgId ?? "",
+    orgName: getCommitment(commitmentId)?.orgName,
+    txHash: executeStep.txHash,
+    amountAda: (Number(settled.repaymentLovelace) / 1_000_000).toString(),
+  }).catch(() => {});
   log.info("commitment settled on-chain", { commitmentId, blockHeight: executeStep.blockHeight ?? undefined });
   return NextResponse.json({
     ok: true,

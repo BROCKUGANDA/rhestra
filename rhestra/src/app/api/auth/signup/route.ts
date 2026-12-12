@@ -6,6 +6,7 @@ import { createAccount } from "@/server/accounts";
 import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/session";
 import { getState, persist } from "@/server/store";
 import { workspaceIdFromName } from "@/lib/protocol/workspaces";
+import { welcomeEmail } from "@/server/email";
 
 export const dynamic = "force-dynamic";
 
@@ -93,5 +94,6 @@ export async function POST(req: Request) {
   const res = NextResponse.json({ ok: true, session: payload });
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
   log.info("signup issued session", { workspace: account.orgId });
+  void welcomeEmail(account.email, account.orgId, parsed.data.workspaceName).catch(() => {});
   return res;
 }

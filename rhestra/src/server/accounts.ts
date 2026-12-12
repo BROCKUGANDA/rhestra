@@ -199,3 +199,8 @@ export function findAccount(email: string): AccountRecord | null {
   const normalized = normalizeEmail(email);
   return load().accounts.find((a) => a.email === normalized) ?? null;
 }
+
+/** All account emails in a workspace (for transactional notifications). */
+export function accountEmailsForOrg(orgId: string): string[] {
+  return [...new Set(load().accounts.filter((a) => a.orgId === orgId).map((a) => a.email))];
+}

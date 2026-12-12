@@ -101,7 +101,10 @@ export const config = {
     return true;
   },
   /** Public site info used in JSON-LD and legal pages. */
-  contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "legal@rhestra.example",
+  contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "otemaach@gmail.com",
+  /** Resend transactional email (server/email.ts). Unset = emails skipped. */
+  resendApiKey: optional("RESEND_API_KEY"),
+  emailFrom: optional("EMAIL_FROM") ?? "Rhestra <noreply@rhestra.aiazimara.com>",
   /** --- Postgres/Redis migration phase-1 (append-only; see MIGRATION-POSTGRES-REDIS.md) --- */
   /** Protocol-lock backend: "redis" only when explicitly selected; default "memory". */
   get lockBackend(): "memory" | "redis" {
