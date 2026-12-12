@@ -41,6 +41,34 @@ as `Authorization: Bearer <token>` [S4]; this is also exactly the header Mesh's
       combined) [S2] — one token works for preprod.
 - [ ] 1.5 Test it (§5, Koios curls). Expected: `200` with a JSON tip array.
 
+### Token provenance — proof/register flow (verified 2026-12-12)
+
+The stored `KOIOS_PREPROD_KEY` (in `rhestra/.env.local`, gitignored) is a paid-tier JWT
+issued by the wallet-proof flow, not a dashboard API key:
+
+1. `POST /auth/proof` — sign the proof message (reward address + unix
+   timestamp) with the stake key; the worker returns a 5-minute proof JWT.
+   Helpers: `koios-website-proof.js` / `utxos-to-csl.mjs` from
+   `cardano-community/koios-artifacts` (see the Koios auth guide).
+2. `POST /auth/register` with `{proofToken, projID, tier, duration, tx}`
+   (pure-ADA UTXOs); inspect the built tx, sign with `cardano-cli`, submit
+   via Koios `/submit`, then finalize with the txhash after ≥1 confirmation.
+   Paid tiers only (Pro/Premium) — the free tier is not issued via this flow;
+   use the public keyless API for free-tier reads.
+
+Verified against the stored token's own claims (decoded 2026-12-12, signature
+not re-verified): `projID` matches `KOIOS_PROJECT_ID` in `rhestra/.env.local`,
+`tier=1`, `exp` 2027-12-05. Renewal = repeat proof + register for the same
+`projID` (re-sign the proof inside batch loops; proofs expire in 5 minutes).
+
+`cardano-cli` on this host: **11.7.0.0** (official IntersectMBO win64 bundle at
+`%USERPROFILE%\.local\cardano-cli\cardano-cli-win64\`, `cardano-cli` on PATH via
+scoop shims). v11 note: keygen is `latest key generate-mnemonic --size 24`
++ `latest key derive-from-mnemonic`, and stake-address build needs the
+non-extended verification key (`latest key non-extended-key`) — smoke-tested
+end-to-end 2026-12-12. Demeter runs side by side with its own mechanism
+unchanged (§2): per-network port key in root `.env` as `DEMETER_KEY`.
+
 ### Does Koios require a key for preprod tx submission?
 
 **No — not as a gate.** **[V]** Three independent evidences:
