@@ -14,7 +14,7 @@ import {
   type CommitmentDatumData,
 } from "./commitment-data";
 import { COMMITMENT_SPEND_CODE } from "./commitment-spend-code";
-import { slotLengthMs, systemStartMs } from "./genesis";
+import { isMainnetMode, slotLengthMs, systemStartMs } from "./genesis";
 import { config } from "@/server/config";
 import {
   getOperatorWallet,
@@ -77,8 +77,11 @@ export function parameterizedSpendCode(): string {
   return applyParamsToScript(COMMITMENT_SPEND_CODE, [systemStartMs(), slotLengthMs()]);
 }
 
-export function commitmentScriptAddress(provider: OperatorContext["provider"]): string {
-  const builder = new TxBuilder({ network: "preprod", provider });
+export function commitmentScriptAddress(
+  provider: OperatorContext["provider"],
+  txNetwork: "preprod" | "mainnet" = isMainnetMode() ? "mainnet" : "preprod",
+): string {
+  const builder = new TxBuilder({ network: txNetwork, provider });
   return builder.scriptAddress({ code: parameterizedSpendCode(), version: "V3" });
 }
 
@@ -92,7 +95,7 @@ export const defaultBuildAndSubmit: BuildAndSubmit = async ({ operator, datum, c
     throw new PublishError("createCommitment: collateral below min lovelace (1 ADA)", "build");
   }
   const code = parameterizedSpendCode();
-  const builder = new TxBuilder({ network: "preprod", provider: operator.provider });
+  const builder = new TxBuilder({ network: operator.txNetwork ?? "preprod", provider: operator.provider });
   const scriptAddress = builder.scriptAddress({ code, version: "V3" });
   let built: BuiltTx;
   try {
@@ -129,11 +132,19 @@ export const defaultBuildAndSubmit: BuildAndSubmit = async ({ operator, datum, c
       throw new PublishError("Chain provider authentication failed.", "provider");
     }
     // Outcome uncertain: the tx may have reached the node despite the
-    // error/timeout. built.txHash may already be known locally.
+    // error/timeout. built.txHash may already be known locally. Reconcile
+    // by polling the provider ~30s before declaring uncertainty.
     const known = builtTxHash(built);
+    const detail = sanitize(err).slice(0, 200);
+    if (known) {
+      const info = await pollForBlock(providerFetchTxInfo(operator.provider), known, 6, 5000).catch(() => null);
+      if (info && info.blockHeight != null) {
+        return { txHash: known, scriptAddress, feeLovelace: builtFeeLovelace(built) };
+      }
+    }
     throw new PublishError(
       "Submission outcome is uncertain — the transaction may already be on-chain. " +
-        "Do not resubmit; reconcile by tx hash in an explorer first.",
+        `Do not resubmit; reconcile by tx hash in an explorer first. (provider detail: ${detail})`,
       "submit",
       known
     );

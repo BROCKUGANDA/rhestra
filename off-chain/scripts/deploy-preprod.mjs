@@ -58,8 +58,14 @@ function purposeOf(title) {
 }
 
 function commitmentParams() {
-  const start = process.env.PREPROD_SYSTEM_START_MS;
-  const len = process.env.PREPROD_SLOT_LENGTH_MS;
+  // Mainnet linearised start mirrors rhestra genesis.ts defaults
+  // (1596059091000 - 4492800*1000); preprod keeps env-only (historical).
+  const start = MAINNET
+    ? (process.env.MAINNET_SYSTEM_START_MS ?? "1591566291000")
+    : process.env.PREPROD_SYSTEM_START_MS;
+  const len = MAINNET
+    ? (process.env.MAINNET_SLOT_LENGTH_MS ?? "1000")
+    : process.env.PREPROD_SLOT_LENGTH_MS;
   if (start && len) return [BigInt(start), BigInt(len)];
   return null;
 }
@@ -105,16 +111,22 @@ function printManifest(blueprint, entries) {
     console.log(`    script address: ${e.scriptAddress}`);
     console.log(
       `    parameters:     ${e.parameters.length ? e.parameters.join(", ") : "(none)"}` +
-        (e.parameterised ? " (applied from PREPROD_*_MS env)" : " (unparameterised)"),
+        (e.parameterised ? " (applied from genesis env/defaults)" : " (unparameterised)"),
     );
     console.log(`    compiled bytes: ${e.compiledCodeBytes}`);
   }
 }
 
 function walletWords() {
-  const mnemonic = process.env.RHSTRA_PREPROD_MNEMONIC?.trim();
+  const mnemonic = (
+    MAINNET
+      ? (process.env.RHSTRA_MAINNET_MNEMONIC ?? process.env.RHSTRA_PREPROD_MNEMONIC)
+      : process.env.RHSTRA_PREPROD_MNEMONIC
+  )?.trim();
   if (mnemonic) return mnemonic.split(/\s+/);
-  const file = process.env.RHSTRA_PREPROD_WALLET_FILE;
+  const file = MAINNET
+    ? (process.env.RHSTRA_MAINNET_WALLET_FILE ?? process.env.RHSTRA_PREPROD_WALLET_FILE)
+    : process.env.RHSTRA_PREPROD_WALLET_FILE;
   if (file && existsSync(file)) {
     const raw = readFileSync(file, "utf-8").trim();
     try {
@@ -187,12 +199,12 @@ async function submitDeployments(entries, blueprint) {
     }
     if (validator.title.endsWith("commitment.spend") && !entry.parameterised) {
       console.log(
-        `  skip ${validator.title}: needs PREPROD_SYSTEM_START_MS + PREPROD_SLOT_LENGTH_MS`,
+        `  skip ${validator.title}: needs ${MAINNET ? "MAINNET" : "PREPROD"}_SYSTEM_START_MS + ${MAINNET ? "MAINNET" : "PREPROD"}_SLOT_LENGTH_MS`,
       );
       continue;
     }
     const { code } = deployedCode(validator);
-    const builder = new TxBuilder({ network: "preprod", provider });
+    const builder = new TxBuilder({ network: NETWORK_NAME, provider });
     const built = await builder.build(
       [
         output({

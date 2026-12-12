@@ -129,14 +129,17 @@ function spendCode(): string {
   return applyParamsToScript(COMMITMENT_SPEND_CODE, [systemStartMs(), slotLengthMs()]);
 }
 
-export function lifecycleScriptAddress(provider: OperatorContext["provider"]): string {
-  const builder = new TxBuilder({ network: "preprod", provider });
+export function lifecycleScriptAddress(
+  provider: OperatorContext["provider"],
+  txNetwork: "preprod" | "mainnet" = "preprod",
+): string {
+  const builder = new TxBuilder({ network: txNetwork, provider });
   return builder.scriptAddress({ code: spendCode(), version: "V3" });
 }
 
 /** Bech32 payment-only address for a key hash (validator asserts this shape). */
-export function addressOfPkh(pkhHex: string): string {
-  return serializeAddressObj(pubKeyAddress(pkhHex), 0);
+export function addressOfPkh(pkhHex: string, networkId: 0 | 1 = 0): string {
+  return serializeAddressObj(pubKeyAddress(pkhHex), networkId);
 }
 
 function lovelaceOf(utxo: UTxO): bigint {
@@ -179,7 +182,7 @@ export const defaultResolveCommitment: ResolveCommitment = async ({
   return matches[0]!;
 };
 
-async function signAndSubmit(built: BuiltTx, label: string): Promise<PublishResult & { scriptAddress: string }> {
+async function signAndSubmit(built: BuiltTx, label: string, operator?: OperatorContext): Promise<PublishResult & { scriptAddress: string }> {
   try {
     await built.sign();
   } catch (err) {
@@ -190,12 +193,23 @@ async function signAndSubmit(built: BuiltTx, label: string): Promise<PublishResu
     submitted = await built.submit();
   } catch (err) {
     if (isProviderAuthError(err)) throw new PublishError("Chain provider authentication failed.", "provider");
-    log.warn("lifecycle submit failed; outcome uncertain", { label, detail: sanitize(err) });
+    const detail = sanitize(err).slice(0, 200);
+    const knownHash = builtTxHash(built);
+    log.warn("lifecycle submit failed; outcome uncertain", { label, detail, txHash: knownHash });
+    // Reconcile before declaring uncertainty: a client-side submit error
+    // (timeout, connection reset) can still have landed on-chain. Poll
+    // the provider for ~30s; only then surface submit_uncertain.
+    if (operator && knownHash) {
+      const info = await pollForBlock(providerFetchTxInfo(operator.provider), knownHash, 12, 5000).catch(() => null);
+      if (info && info.blockHeight != null) {
+        return { txHash: knownHash, scriptAddress: "", feeLovelace: builtFeeLovelace(built) };
+      }
+    }
     throw new PublishError(
       "Submission outcome is uncertain — the transaction may already be on-chain. " +
-        "Do not resubmit; reconcile by tx hash in an explorer first.",
+        `Do not resubmit; reconcile by tx hash in an explorer first. (provider detail: ${detail})`,
       "submit",
-      builtTxHash(built),
+      knownHash,
     );
   }
   const txHash = builtTxHash(built) ?? (typeof submitted === "string" ? submitted : undefined);
@@ -208,7 +222,7 @@ async function signAndSubmit(built: BuiltTx, label: string): Promise<PublishResu
 /** Default MeshJS step submitter, mirroring off-chain CommitmentContract parts. */
 export const defaultSubmitStep: StepSubmitter = async ({ operator, step }) => {
   const code = spendCode();
-  const builder = new TxBuilder({ network: "preprod", provider: operator.provider });
+  const builder = new TxBuilder({ network: operator.txNetwork ?? "preprod", provider: operator.provider });
   const scriptAddress = builder.scriptAddress({ code, version: "V3" });
   const { datum } = step.resolved;
   const parts: TxPart[] = [
@@ -218,7 +232,7 @@ export const defaultSubmitStep: StepSubmitter = async ({ operator, step }) => {
       redeemer: { data: encodeRedeemer(step.redeemer) },
       label: "commitment",
     }),
-    guard.pubKey({ address: addressOfPkh(step.signerPkh) }),
+    guard.pubKey({ address: addressOfPkh(step.signerPkh, operator.networkId ?? 0) }),
   ];
   if (step.nextDatum && step.continuingLovelace !== undefined) {
     parts.push(
@@ -231,7 +245,7 @@ export const defaultSubmitStep: StepSubmitter = async ({ operator, step }) => {
     );
   }
   for (const p of step.payouts ?? []) {
-    parts.push(output({ address: addressOfPkh(p.toPkh), value: { lovelace: p.amount } }));
+    parts.push(output({ address: addressOfPkh(p.toPkh, operator.networkId ?? 0), value: { lovelace: p.amount } }));
   }
   if (step.validity && (step.validity.invalidBefore !== undefined || step.validity.invalidHereafter !== undefined)) {
     parts.push(validity(step.validity));
@@ -244,7 +258,7 @@ export const defaultSubmitStep: StepSubmitter = async ({ operator, step }) => {
     if (isProviderAuthError(err)) throw new PublishError("Chain provider authentication failed.", "provider");
     throw new PublishError(`Failed to build ${step.action} transaction: ${sanitize(err)}`, "build");
   }
-  const result = await signAndSubmit(built, step.action);
+  const result = await signAndSubmit(built, step.action, operator);
   return { ...result, scriptAddress };
 };
 
@@ -288,20 +302,31 @@ async function resolveWithRetry(
   datumId: string,
   attempts: number,
   delayMs: number,
+  expectedStatus?: string,
 ): Promise<ResolvedOnchain> {
   const resolve = deps.resolveCommitment ?? defaultResolveCommitment;
   let lastErr: unknown;
   for (let i = 0; i < Math.max(1, attempts); i++) {
     try {
-      return await resolve({ operator, scriptAddress, datumId });
+      const r = await resolve({ operator, scriptAddress, datumId });
+      // Status-aware polling: providers cache UTxO sets (~20s), so a
+      // resolve right after a landed spend can return the PRE-spend
+      // datum (e.g. still Funded after prepareSettle landed). Success
+      // without the expected transition is a retryable stale read, not
+      // a result — keep polling until the transition is visible.
+      if (!expectedStatus || r.datum.status === expectedStatus) return r;
+      lastErr = new OnchainMappingError(
+        `On-chain datum still ${r.datum.status}, expected ${expectedStatus} (provider cache may be stale).`,
+        "stale_onchain_state",
+      );
     } catch (err) {
       if (err instanceof PublishError && err.stage === "provider") throw err;
       lastErr = err;
-      if (i < attempts - 1 && delayMs > 0) {
-        const { promise, resolve: done } = Promise.withResolvers<void>();
-        setTimeout(done, delayMs);
-        await promise;
-      }
+    }
+    if (i < attempts - 1 && delayMs > 0) {
+      const { promise, resolve: done } = Promise.withResolvers<void>();
+      setTimeout(done, delayMs);
+      await promise;
     }
   }
   throw lastErr instanceof Error ? lastErr : new OnchainMappingError("Failed to resolve on-chain commitment.");
@@ -347,7 +372,7 @@ export async function fundCommitmentOnChain(
     );
   }
   const operator = await getOperator(deps);
-  const scriptAddress = lifecycleScriptAddress(operator.provider);
+  const scriptAddress = lifecycleScriptAddress(operator.provider, operator.txNetwork ?? "preprod");
   const datumId = commitmentIdToDatumId(commitment.id);
   const attempts = deps.blockPollAttempts ?? 12;
   const delayMs = deps.blockPollDelayMs ?? 5000;
@@ -365,21 +390,39 @@ export async function fundCommitmentOnChain(
       );
     }
     const plan = planActivate(resolved.datum);
-    activateStep = await submitAndPoll(
-      {
-        action: "activate",
-        resolved,
-        redeemer: plan.redeemer,
-        signerPkh: resolved.datum.originatorPkh,
-        nextDatum: plan.next,
-        continuingLovelace: resolved.lovelace,
-        validity: { invalidHereafter: resolved.datum.opensSlot },
-      },
-      operator,
-      deps,
-    );
-    steps.push(activateStep);
-    resolved = await resolveWithRetry(deps, operator, scriptAddress, datumId, attempts, delayMs);
+    const activateOnce = (r: ResolvedOnchain) =>
+      submitAndPoll(
+        {
+          action: "activate",
+          resolved: r,
+          redeemer: plan.redeemer,
+          signerPkh: r.datum.originatorPkh,
+          nextDatum: plan.next,
+          continuingLovelace: r.lovelace,
+          validity: { invalidHereafter: r.datum.opensSlot },
+        },
+        operator,
+        deps,
+      );
+    try {
+      activateStep = await activateOnce(resolved);
+    } catch (err) {
+      // One rebuild+resubmit while the activation validity window remains:
+      // the first submit may have been rejected (stale UTxO cache / TTL
+      // pressure) without landing — signAndSubmit already reconciled by
+      // tx hash, so a still-Draft resolve here means it truly did not land.
+      const uncertain = err instanceof PublishError && err.stage === "submit";
+      if (!uncertain || nowSlot() >= resolved.datum.opensSlot - 120) throw err;
+      const { promise, resolve: wake } = Promise.withResolvers<void>();
+      setTimeout(wake, delayMs);
+      await promise;
+      resolved = await resolveWithRetry(deps, operator, scriptAddress, datumId, attempts, delayMs, "Published");
+      if (resolved.datum.status === "Draft") {
+        activateStep = await activateOnce(resolved);
+      }
+    }
+    if (activateStep) steps.push(activateStep);
+    resolved = await resolveWithRetry(deps, operator, scriptAddress, datumId, attempts, delayMs, "Published");
   }
 
   // Fund spend is only valid from opensSlot: if activation landed just
@@ -439,7 +482,11 @@ export async function fundCommitmentOnChain(
       continuingLovelace: resolved.lovelace + amount,
       validity: {
         invalidBefore: resolved.datum.opensSlot,
-        invalidHereafter: resolved.datum.closesSlot + 1,
+        // Cap the upper bound near now: nodes refuse (PastHorizon) any tx
+        // whose invalidHereafter lies beyond the mempool horizon, and
+        // closesSlot is typically ~30 days out. A 2h TTL is ample to land
+        // (blocks are ~20s) and always inside the horizon.
+        invalidHereafter: Math.min(resolved.datum.closesSlot + 1, nowSlot() + 7200),
       },
     },
     operator,
@@ -487,7 +534,7 @@ export async function settleCommitmentOnChain(
     );
   }
   const operator = await getOperator(deps);
-  const scriptAddress = lifecycleScriptAddress(operator.provider);
+  const scriptAddress = lifecycleScriptAddress(operator.provider, operator.txNetwork ?? "preprod");
   const datumId = commitmentIdToDatumId(commitment.id);
   const attempts = deps.blockPollAttempts ?? 12;
   const delayMs = deps.blockPollDelayMs ?? 5000;
@@ -531,7 +578,7 @@ export async function settleCommitmentOnChain(
       deps,
     );
     steps.push(prepareStep);
-    resolved = await resolveWithRetry(deps, operator, scriptAddress, datumId, attempts, delayMs);
+    resolved = await resolveWithRetry(deps, operator, scriptAddress, datumId, attempts, delayMs, "Settling");
   }
 
   const execPlan = planExecuteSettle(resolved.datum);

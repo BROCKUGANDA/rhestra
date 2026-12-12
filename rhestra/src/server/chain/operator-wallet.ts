@@ -32,8 +32,11 @@ const log = logger("chain:operator-wallet");
  *   provider or wallet. `isOperatorWalletConfigured()` is the cheap
  *   env-only check that makes that possible; nothing is constructed
  *   until `getOperatorWallet()` is actually called.
- * - Preprod only (network id 0). This is a hot wallet for testnet
- *   publishing; see docs/ONCHAIN-PUBLISH.md before any mainnet use.
+ * - Network follows RHESTRA_CHAIN_MODE: preprod (id 0) or mainnet
+ *   (id 1). Mainnet requires its OWN wallet env
+ *   (RHSTRA_OPERATOR_WALLET_FILE_MAINNET / RHSTRA_OPERATOR_MNEMONIC_MAINNET)
+ *   — the preprod wallet file is never silently reused for mainnet
+ *   writes. See docs/ONCHAIN-PUBLISH.md before any mainnet use.
  */
 
 export type OperatorProvider = IFetcher & ISubmitter;
@@ -41,17 +44,41 @@ export type OperatorProvider = IFetcher & ISubmitter;
 export interface OperatorContext {
   provider: OperatorProvider;
   wallet: MeshWallet;
-  /** Operator payment address (bech32, preprod). Public. */
+  /** Operator payment address (bech32). Public. */
   address: string;
   /** Operator payment key hash (hex, 56 chars). Public. */
   pkh: string;
   providerKind: "demeter-blockfrost" | "koios";
+  /** Chain mode this operator was constructed for. */
+  mode?: "preprod" | "mainnet";
+  /** MeshWallet network id (0 preprod, 1 mainnet). */
+  networkId?: 0 | 1;
+  /** MeshTxBuilder network literal for this operator's chain. */
+  txNetwork?: "preprod" | "mainnet";
+}
+
+export type OperatorNetworkMode = "preprod" | "mainnet";
+
+/** Single source of truth for operator network selection. */
+export function operatorNetworkMode(): OperatorNetworkMode {
+  if (config.chainMode?.trim().toLowerCase() === "mainnet") return "mainnet";
+  if (envValue(["CARDANO_NETWORK"])?.trim().toLowerCase() === "mainnet") return "mainnet";
+  return "preprod";
+}
+
+export function operatorNetworkId(mode: OperatorNetworkMode = operatorNetworkMode()): 0 | 1 {
+  return mode === "mainnet" ? 1 : 0;
 }
 
 const MNEMONIC_ENVS = ["RHSTRA_OPERATOR_MNEMONIC", "RHESTRA_OPERATOR_MNEMONIC"] as const;
 const WALLET_FILE_ENVS = [
   "RHESTRA_OPERATOR_WALLET_FILE",
   "RHSTRA_OPERATOR_WALLET_FILE",
+] as const;
+const MAINNET_MNEMONIC_ENVS = ["RHSTRA_OPERATOR_MNEMONIC_MAINNET", "RHESTRA_OPERATOR_MNEMONIC_MAINNET"] as const;
+const MAINNET_WALLET_FILE_ENVS = [
+  "RHSTRA_OPERATOR_WALLET_FILE_MAINNET",
+  "RHESTRA_OPERATOR_WALLET_FILE_MAINNET",
 ] as const;
 const DEFAULT_DEMETER_KEY_FILE = "/home/vader/rhestra-preprod-wallet/demeter.key";
 
@@ -63,9 +90,9 @@ function envValue(names: readonly string[]): string | undefined {
   return undefined;
 }
 
-/** Wallet file path from env (either spelling), if set. */
-export function operatorWalletFilePath(): string | undefined {
-  return envValue(WALLET_FILE_ENVS);
+/** Wallet file path from env (either spelling), if set, for the mode. */
+export function operatorWalletFilePath(mode: OperatorNetworkMode = operatorNetworkMode()): string | undefined {
+  return envValue(mode === "mainnet" ? MAINNET_WALLET_FILE_ENVS : WALLET_FILE_ENVS);
 }
 
 /**
@@ -117,11 +144,17 @@ export function assertSecretFilePermissions(resolvedPath: string): void {
 
 /** Load mnemonic words from env or wallet file. Internal to this module
  *  and the publish service; the returned array must never be logged. */
-export function loadOperatorMnemonicWords(): string[] {
-  const fromEnv = envValue(MNEMONIC_ENVS);
+export function loadOperatorMnemonicWords(mode: OperatorNetworkMode = operatorNetworkMode()): string[] {
+  const fromEnv = envValue(mode === "mainnet" ? MAINNET_MNEMONIC_ENVS : MNEMONIC_ENVS);
   if (fromEnv) return fromEnv.split(/\s+/).filter(Boolean);
-  const file = operatorWalletFilePath();
-  if (!file) throw new Error("Operator wallet is not configured.");
+  const file = operatorWalletFilePath(mode);
+  if (!file) {
+    throw new Error(
+      mode === "mainnet"
+        ? "Mainnet operator wallet is not configured (set RHSTRA_OPERATOR_WALLET_FILE_MAINNET or RHSTRA_OPERATOR_MNEMONIC_MAINNET)."
+        : "Operator wallet is not configured."
+    );
+  }
   const resolved = resolveOperatorPath(file);
   assertSecretFilePermissions(resolved);
   const raw = readFileSync(resolved, "utf8").trim();
@@ -158,7 +191,7 @@ export function loadDemeterKey(): string | undefined {
 export function createOperatorProvider(): { provider: OperatorProvider; kind: OperatorContext["providerKind"] } {
   // Mainnet (explicit CARDANO_NETWORK=mainnet only): Demeter mainnet port
   // first (its own per-network key), else Koios mainnet (JWT is cross-network).
-  if (envValue(["CARDANO_NETWORK"])?.trim().toLowerCase() === "mainnet") {
+  if (operatorNetworkMode() === "mainnet") {
     const mainnetDemeterKey = envValue(["DEMETER_MAINNET_KEY"]);
     if (mainnetDemeterKey) {
       return {
@@ -205,10 +238,14 @@ let cached: Promise<OperatorContext> | null = null;
  *  the key; secret values are never included in error messages. */
 export async function getOperatorWallet(): Promise<OperatorContext> {
   cached ??= (async () => {
+    if (config.chainMode?.trim().toLowerCase() === "simulated") {
+      throw new Error("Operator wallet unavailable in simulated chain mode.");
+    }
+    const mode = operatorNetworkMode();
     const { provider, kind } = createOperatorProvider();
-    const words = loadOperatorMnemonicWords();
+    const words = loadOperatorMnemonicWords(mode);
     const wallet = new MeshWallet({
-      networkId: 0, // preprod
+      networkId: operatorNetworkId(mode),
       fetcher: provider,
       submitter: provider,
       key: { type: "mnemonic", words },
@@ -217,8 +254,11 @@ export async function getOperatorWallet(): Promise<OperatorContext> {
     const address = await wallet.getChangeAddress();
     const { pubKeyHash } = deserializeAddress(address);
     if (!pubKeyHash) throw new Error("Operator wallet has no payment key hash.");
-    log.info("operator wallet ready", { providerKind: kind, address: `${address.slice(0, 20)}…` });
-    return { provider, wallet, address, pkh: pubKeyHash, providerKind: kind };
+    log.info("operator wallet ready", { providerKind: kind, mode, address: `${address.slice(0, 20)}…` });
+    return {
+      provider, wallet, address, pkh: pubKeyHash, providerKind: kind,
+      mode, networkId: operatorNetworkId(mode), txNetwork: mode,
+    };
   })();
   return cached;
 }
