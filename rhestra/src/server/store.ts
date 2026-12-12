@@ -105,6 +105,7 @@ function load(): SeedState {
       // Validate minimally; reseed on structural mismatch.
       if (parsed?.commitments?.length && parsed?.pools?.length) {
         state = parsed;
+        if (ensureDemoSubscriptions(state)) persistNow();
         chain = new ChainSim({ startedAt: parsed.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
         return state;
       }
@@ -121,6 +122,40 @@ function load(): SeedState {
   chain = new ChainSim({ startedAt: state.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
   persistNow();
   return state;
+}
+
+/**
+ * Backfill demo-org subscriptions into persisted states seeded before those
+ * rows existed (entitlement gates would otherwise treat demo orgs as
+ * read-only Community). Idempotent; also renews expired demo rows.
+ */
+function ensureDemoSubscriptions(s: SeedState): boolean {
+  const now = Date.now();
+  const demo = [
+    { id: "SUB-KILIFI01", orgId: "org_kilifi", planId: "professional" },
+    { id: "SUB-AMANI01", orgId: "org_amani", planId: "professional" },
+    { id: "SUB-HORIZON01", orgId: "org_horizon", planId: "business" },
+    { id: "SUB-SOLARA01", orgId: "org_solara", planId: "professional" },
+  ];
+  let changed = false;
+  s.subscriptions ??= [];
+  for (const d of demo) {
+    const existing = s.subscriptions.find((x) => x.id === d.id);
+    if (!existing) {
+      s.subscriptions.push({
+        ...d,
+        status: "active",
+        startedAt: now - 30 * 86_400_000,
+        renewsAt: now + 15 * 86_400_000,
+      } as SeedState["subscriptions"][number]);
+      changed = true;
+    } else if (existing.renewsAt <= now) {
+      existing.renewsAt = now + 15 * 86_400_000;
+      existing.status = "active";
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export function getState(): SeedState {
