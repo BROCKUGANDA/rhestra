@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/.next
+# Live app state + secrets must never be baked into the image.
+rhestra/.data
+.env
+**/.env
+**/.env.local
+# Irrelevant to the web image; keeps the build context small/fast.
+pitch
+on-chain/build
+off-chain
+devnet
+tool-results
+upload
+download

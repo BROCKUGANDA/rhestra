@@ -53,7 +53,7 @@ interface AccountFile {
   accounts: AccountRecord[];
 }
 
-const DATA_DIR = join(process.cwd(), ".data");
+const DATA_DIR = process.env.RHESTRA_DATA_DIR || join(process.cwd(), ".data");
 const DATA_FILE = join(DATA_DIR, "accounts.json");
 
 let cache: AccountFile | null = null;
