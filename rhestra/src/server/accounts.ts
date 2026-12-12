@@ -4,7 +4,7 @@ import { randomUUID, scrypt as scryptCb, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { logger } from "./logger";
 import { rateLimit, clientIp } from "./rate-limit";
-import { isWorkspaceId } from "@/lib/protocol/workspaces";
+import { isWorkspaceIdFormat } from "@/lib/protocol/workspaces";
 
 /**
  * Local credential accounts for the RHESTRA console.
@@ -127,7 +127,9 @@ export async function createAccount(opts: {
 }): Promise<CreateAccountResult> {
   const file = load();
   const email = normalizeEmail(opts.email);
-  if (!isWorkspaceId(opts.orgId)) return { ok: false, code: "invalid_workspace" };
+  // Any format-valid workspace id may sign up: seeded workspaces join, new
+  // ids create their workspace (provisioned by the signup route).
+  if (!isWorkspaceIdFormat(opts.orgId)) return { ok: false, code: "invalid_workspace" };
   if (file.accounts.some((a) => a.email === email)) {
     return { ok: false, code: "email_taken" };
   }

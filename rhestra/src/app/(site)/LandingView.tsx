@@ -182,11 +182,11 @@ const PRIMITIVES = [
     body: "A commitment is a first-class on-chain object: target amount, purpose, maturity, and the settlement waterfall it will honour. Not a promise in a database row - a datum a validator can read and enforce.",
     svg: (
       <g>
-        <rect x="18" y="26" width="120" height="34" rx="8" stroke="#9B87FF" strokeOpacity="0.55" fill="none" />
-        <text x="30" y="47" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">target · terms · maturity</text>
+        <rect x="6" y="26" width="144" height="34" rx="8" stroke="#9B87FF" strokeOpacity="0.55" fill="none" />
+        <text x="20" y="47" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="124" lengthAdjust="spacingAndGlyphs">target · terms · maturity</text>
         <path d="M78 60v18" stroke="#6DE3FF" strokeWidth="1.5" className="flow-path" />
-        <rect x="48" y="78" width="60" height="26" rx="8" stroke="#6DE3FF" strokeOpacity="0.55" fill="none" />
-        <text x="60" y="95" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">datum</text>
+        <rect x="56" y="78" width="44" height="26" rx="8" stroke="#6DE3FF" strokeOpacity="0.55" fill="none" />
+        <text x="64" y="95" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="28" lengthAdjust="spacingAndGlyphs">datum</text>
       </g>
     ),
   },
@@ -195,13 +195,13 @@ const PRIMITIVES = [
     body: "Funding reserves pool liquidity against a specific commitment for a bounded window. Reserved capital stays provably scarce: the same liquidity cannot be promised twice, on-chain, by construction.",
     svg: (
       <g>
-        <rect x="18" y="40" width="52" height="26" rx="8" stroke="#8FF0D0" strokeOpacity="0.55" fill="none" />
-        <text x="26" y="57" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">pool</text>
-        <rect x="112" y="18" width="52" height="22" rx="8" stroke="#9B87FF" strokeOpacity="0.55" fill="none" />
-        <text x="118" y="33" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">reserve</text>
-        <rect x="112" y="66" width="52" height="22" rx="8" stroke="#9B87FF" strokeOpacity="0.25" fill="none" />
-        <path d="M70 53 C90 44 92 32 112 30" stroke="#8FF0D0" strokeWidth="1.5" className="flow-path" fill="none" />
-        <path d="M70 53 C90 62 92 74 112 76" stroke="#9B87FF" strokeOpacity="0.4" strokeWidth="1.2" strokeDasharray="3 5" fill="none" />
+        <rect x="14" y="40" width="40" height="26" rx="8" stroke="#8FF0D0" strokeOpacity="0.55" fill="none" />
+        <text x="22" y="57" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="24" lengthAdjust="spacingAndGlyphs">pool</text>
+        <rect x="96" y="18" width="54" height="22" rx="8" stroke="#9B87FF" strokeOpacity="0.55" fill="none" />
+        <text x="104" y="33" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="38" lengthAdjust="spacingAndGlyphs">reserve</text>
+        <rect x="96" y="66" width="54" height="22" rx="8" stroke="#9B87FF" strokeOpacity="0.25" fill="none" />
+        <path d="M54 53 C72 44 80 32 96 30" stroke="#8FF0D0" strokeWidth="1.5" className="flow-path" fill="none" />
+        <path d="M54 53 C72 62 80 74 96 77" stroke="#9B87FF" strokeOpacity="0.4" strokeWidth="1.2" strokeDasharray="3 5" fill="none" />
       </g>
     ),
   },
@@ -210,8 +210,8 @@ const PRIMITIVES = [
     body: "At maturity, capital moves through an explicit, deterministic waterfall - fees, funder principal, yield, treasury - encoded as validator logic. Nobody keystrokes the payout. The schedule executes.",
     svg: (
       <g>
-        <rect x="24" y="16" width="108" height="20" rx="6" stroke="#FFB86B" strokeOpacity="0.6" fill="none" />
-        <text x="34" y="30" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">maturity trigger</text>
+        <rect x="24" y="16" width="102" height="20" rx="6" stroke="#FFB86B" strokeOpacity="0.6" fill="none" />
+        <text x="32" y="30" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="86" lengthAdjust="spacingAndGlyphs">maturity trigger</text>
         <path d="M78 36v12" stroke="#FFB86B" strokeWidth="1.5" className="flow-path" />
         {[0, 1, 2].map((i) => (
           <g key={i}>
@@ -219,8 +219,8 @@ const PRIMITIVES = [
             <path d={`M${39 + i * 36} 70v10`} stroke="#6DE3FF" strokeOpacity="0.5" strokeWidth="1.2" className="flow-path" />
           </g>
         ))}
-        <rect x="24" y="86" width="108" height="14" rx="5" stroke="#6DE3FF" strokeOpacity="0.4" fill="none" />
-        <text x="44" y="97" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)">fees → principal → yield</text>
+        <rect x="10" y="86" width="141" height="14" rx="5" stroke="#6DE3FF" strokeOpacity="0.4" fill="none" />
+        <text x="19" y="97" fontSize="9" fill="#99A3B5" fontFamily="var(--font-plex)" textLength="124" lengthAdjust="spacingAndGlyphs">fees → principal → yield</text>
       </g>
     ),
   },

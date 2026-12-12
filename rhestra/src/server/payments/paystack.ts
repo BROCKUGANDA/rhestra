@@ -50,7 +50,7 @@ export class PaystackProvider implements PaymentProvider {
         amount: payment.amountMinor,
         currency: payment.currency,
         reference: payment.reference,
-        callback_url: undefined,
+        callback_url: payment.callbackUrl,
         metadata: {
           planId: payment.planId,
           orgId: payment.orgId,

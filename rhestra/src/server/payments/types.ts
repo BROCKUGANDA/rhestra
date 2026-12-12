@@ -18,6 +18,8 @@ export interface PaymentInitiation {
   planId: string;
   orgId: string;
   metadata?: Record<string, string>;
+  /** Where the provider returns the payer after checkout (Paystack appends ?reference=). */
+  callbackUrl?: string;
 }
 
 export interface InitiateResult {

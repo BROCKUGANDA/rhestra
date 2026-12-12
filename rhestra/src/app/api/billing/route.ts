@@ -38,6 +38,10 @@ const checkoutSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("cancel"),
   }),
+  z.object({
+    action: z.literal("verify"),
+    reference: z.string().min(4).max(140),
+  }),
 ]);
 
 export async function POST(req: NextRequest) {
@@ -106,6 +110,28 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, alreadyPaid, invoice: updated });
       }
 
+      if (body.action === "verify") {
+        const existing = s.invoices.find((i) => i.reference === body.reference);
+        if (!existing || existing.orgId !== orgId) {
+          // Same 404 for foreign references (no invoice enumeration).
+          return NextResponse.json({ error: "not_found", message: "Invoice not found." }, { status: 404 });
+        }
+        const provider = getPaymentProvider();
+        const v = await provider.verify(body.reference);
+        if (v.status !== "success") {
+          return NextResponse.json({ ok: true, settled: false, status: v.status, invoice: existing });
+        }
+        if (v.amountMinor !== undefined && v.amountMinor !== existing.amountMinor) {
+          return NextResponse.json(
+            { error: "amount_mismatch", message: "Paid amount does not match this invoice; do not retry — contact support with your reference." },
+            { status: 422 }
+          );
+        }
+        const { alreadyPaid } = settleInvoice(body.reference);
+        const updated = s.invoices.find((i) => i.reference === body.reference)!;
+        return NextResponse.json({ ok: true, alreadyPaid, settled: true, invoice: updated });
+      }
+
       // --- checkout -------------------------------------------------------
       const plan = PLANS.find((p) => p.id === body.planId)!;
       const provider = getPaymentProvider();
@@ -132,6 +158,7 @@ export async function POST(req: NextRequest) {
         email: body.email,
         planId: plan.id,
         orgId,
+        callbackUrl: `${req.nextUrl.origin}/console/billing`,
       });
       if (initiation.authorizationUrl) invoice.authorizationUrl = initiation.authorizationUrl;
       persist();

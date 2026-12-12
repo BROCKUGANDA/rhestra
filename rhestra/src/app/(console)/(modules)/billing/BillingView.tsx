@@ -64,6 +64,39 @@ export function BillingView() {
     void load();
   }, [load]);
 
+  // Return from a live Paystack checkout: provider appends ?reference=…
+  // to the callback URL. Verify server-side (settles the invoice) instead
+  // of trusting the redirect, then clean the URL.
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get("reference") ?? params.get("trxref");
+    if (!reference) return;
+    void (async () => {
+      try {
+        const res = await fetch("/api/billing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "verify", reference }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { ok?: boolean; invoice?: { status?: string }; status?: string; message?: string }
+          | null;
+        if (res.ok && data?.invoice?.status === "paid") {
+          pushToast({ title: "Payment confirmed", detail: `Reference ${reference}`, tone: "success" });
+        } else if (res.ok) {
+          pushToast({ title: "Payment not settled yet", detail: `Reference ${reference} · status ${data?.status ?? data?.invoice?.status ?? "unknown"}`, tone: "info" });
+        } else {
+          pushToast({ title: "Payment verification failed", detail: data?.message ?? reference, tone: "error" });
+        }
+      } catch {
+        pushToast({ title: "Payment verification failed", detail: reference, tone: "error" });
+      } finally {
+        window.history.replaceState(null, "", window.location.pathname);
+        void load();
+      }
+    })();
+  }, [load, pushToast]);
+
   const checkout = useCallback(
     async (planId: string) => {
       setBusy(planId);

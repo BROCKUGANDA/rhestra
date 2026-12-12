@@ -22,3 +22,20 @@ export const WORKSPACES: Workspace[] = [
 export function isWorkspaceId(id: string): boolean {
   return WORKSPACES.some((w) => w.id === id);
 }
+
+/** Format gate for user-created workspace ids (`org_` + slug). Membership in
+ *  WORKSPACES is NOT required: signup creates the workspace on first use. */
+export function isWorkspaceIdFormat(id: string): boolean {
+  return /^org_[a-z0-9][a-z0-9_]{1,38}$/.test(id);
+}
+
+/** Derive a workspace id from a display name (`Acme Solar Ltd` -> `org_acme_solar_ltd`). */
+export function workspaceIdFromName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32)
+    .replace(/_+$/g, "");
+  return slug ? `org_${slug}` : "org_workspace";
+}

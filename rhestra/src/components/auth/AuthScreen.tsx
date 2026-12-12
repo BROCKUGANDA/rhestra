@@ -198,7 +198,8 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [label, setLabel] = useState("");
-  const [orgId, setOrgId] = useState(WORKSPACES[0]?.id ?? "org_kilifi");
+  const [orgId, setOrgId] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [focus, setFocus] = useState<AuthFocus>(null);
   const [phase, setPhase] = useState<AuthPhase>("idle");
@@ -252,7 +253,13 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         body: JSON.stringify(
           mode === "signin"
             ? { email: email.trim(), password }
-            : { email: email.trim(), password, label: label.trim() || undefined, orgId }
+            : {
+                email: email.trim(),
+                password,
+                label: label.trim() || undefined,
+                orgId: orgId.trim() || undefined,
+                workspaceName: workspaceName.trim() || undefined,
+              }
         ),
       });
       const data = (await res.json().catch(() => null)) as
@@ -390,34 +397,57 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                   <div className="relative">
                     <LatticeField
                       id="workspace"
-                      label="Workspace"
+                      label="Workspace ID"
                       accent="glacier"
                       icon={<OrgIcon active={focus === "workspace"} />}
+                      hint="Pick an existing ID, or invent your own (org_acme) to create a new workspace."
                     >
                       {(props) => (
-                        <select
-                          {...(props as Record<string, unknown>)}
-                          value={orgId}
-                          onChange={(e) => setOrgId(e.target.value)}
-                          onFocus={() => setFocus("workspace")}
-                          onBlur={() => { (props.onBlur as () => void)(); setFocus(null); }}
-                        >
-                          {WORKSPACES.map((w) => (
-                            <option key={w.id} value={w.id} className="bg-basalt text-porcelain">
-                              {w.name}
-                            </option>
-                          ))}
-                        </select>
+                        <>
+                          <input
+                            {...(props as Record<string, unknown>)}
+                            type="text"
+                            autoComplete="organization"
+                            placeholder="org_yourcompany"
+                            maxLength={44}
+                            list="rhestra-workspaces"
+                            value={orgId}
+                            onChange={(e) => setOrgId(e.target.value)}
+                            onFocus={() => setFocus("workspace")}
+                            onBlur={() => { (props.onBlur as () => void)(); setFocus(null); }}
+                          />
+                          <datalist id="rhestra-workspaces">
+                            {WORKSPACES.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                          </datalist>
+                        </>
                       )}
                     </LatticeField>
-                    <svg
-                      className="pointer-events-none absolute bottom-[13px] right-1 h-3.5 w-3.5 text-mist"
-                      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
-                      aria-hidden="true"
-                    >
-                      <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
                   </div>
+                  <LatticeField
+                    id="workspaceName"
+                    label="Workspace name"
+                    accent="glacier"
+                    icon={<OrgIcon active={focus === "workspace"} />}
+                    hint="For a new workspace: its display name. Leave blank to join the ID above or derive it from the name."
+                  >
+                    {(props) => (
+                      <input
+                        {...(props as Record<string, unknown>)}
+                        type="text"
+                        autoComplete="organization"
+                        placeholder="Acme Solar Ltd"
+                        maxLength={60}
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        onFocus={() => setFocus("workspace")}
+                        onBlur={() => { (props.onBlur as () => void)(); setFocus(null); }}
+                      />
+                    )}
+                  </LatticeField>
                   <LatticeField
                     id="label"
                     label="Display name"
