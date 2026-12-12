@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { config as appConfig } from "@/server/config";
 import { clientIp, rateLimit } from "@/server/rate-limit";
 import { logger } from "@/server/logger";
+import { SESSION_COOKIE } from "@/server/session";
+import { isAdminApiPath, isAdminPagePath, isVisitorSession, verifySessionTokenEdge } from "@/server/session-edge";
 
 /**
  * Edge middleware:
@@ -56,8 +58,35 @@ function securityHeaders(nonce: string | undefined, isProd: boolean): Record<str
   };
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // --- Visitor admin-path gate (UX/early exit; routes still enforce
+  // capabilities server-side). Visitor = no signed session or role visitor.
+  const needsAdmin =
+    isAdminPagePath(pathname) || isAdminApiPath(pathname, req.method);
+  if (needsAdmin) {
+    const session = await verifySessionTokenEdge(
+      req.cookies.get(SESSION_COOKIE)?.value,
+      appConfig.sessionSecret
+    );
+    if (isVisitorSession(session)) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json(
+          {
+            error: "unauthorized",
+            message:
+              "Visitors cannot access administrator paths. Sign in with a member or operator account.",
+          },
+          { status: 401 }
+        );
+      }
+      const signin = req.nextUrl.clone();
+      signin.pathname = "/signin";
+      signin.search = `next=${encodeURIComponent(pathname)}`;
+      return NextResponse.redirect(signin);
+    }
+  }
   const isProd = appConfig.isProduction;
   const nonce = crypto.randomUUID().replace(/-/g, "");
 
