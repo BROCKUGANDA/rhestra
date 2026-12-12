@@ -1,0 +1,7 @@
+node_modules
+.next
+# Live app state + secrets must never be baked into the image.
+.data
+.env
+.env.local
+.git
