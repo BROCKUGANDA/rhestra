@@ -35,6 +35,10 @@ services:
         sync: false
       - key: PAYSTACK_SECRET_KEY
         sync: false
+      # Transactional email (signup welcome, sign-in notice, invoices).
+      # Unset = emails are skipped fail-soft; the app still works.
+      - key: RESEND_API_KEY
+        sync: false
       # Signing secret for outbound Developer Gateway webhook deliveries
       # (HMAC-SHA256, X-Rhestra-Signature). Paystack's own webhook is signed
       # with PAYSTACK_SECRET_KEY, not this value.
