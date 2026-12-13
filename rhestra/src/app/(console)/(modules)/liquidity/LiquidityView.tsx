@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   DataTable,
+  EmptyState,
   Field,
   Input,
   KV,
@@ -22,7 +23,7 @@ import { useAppState } from "@/lib/client/store";
 import { shortHash } from "@/lib/protocol/format";
 
 export function LiquidityView() {
-  const { pushToast, playTone, buzz, refresh, can } = useAppState();
+  const { session, pushToast, playTone, buzz, refresh, can } = useAppState();
   const [tab, setTab] = useState("pools");
   const [depositAmt, setDepositAmt] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -43,8 +44,8 @@ export function LiquidityView() {
             action,
             poolId,
             amount,
-            providerId: "p_demo",
-            providerLabel: "Keziah Okafor",
+            providerId: session?.providerId ?? "p_demo",
+            providerLabel: session?.label ?? "Provider",
           }),
         });
         const data = await res.json();
@@ -92,6 +93,12 @@ export function LiquidityView() {
 
       <div className="mt-6">
         {tab === "pools" ? (
+          s.pools.length === 0 ? (
+            <EmptyState
+              title="No liquidity pools yet"
+              note="Pools appear here once an operator creates one. Providers deposit into pools, and pools reserve capital against eligible commitments."
+            />
+          ) : (
           <div className="grid gap-5 xl:grid-cols-3">
             {s.pools.map((p) => {
               const util = p.deposited > 0 ? (p.reserved / p.deposited) * 100 : 0;
@@ -156,6 +163,7 @@ export function LiquidityView() {
               );
             })}
           </div>
+          )
         ) : null}
 
         {tab === "reservations" ? (
@@ -198,11 +206,15 @@ export function LiquidityView() {
               ]}
               rows={[...reservations].sort((a, b) => b.createdAt - a.createdAt)}
               rowKey={(r) => r.id}
+              empty={<p className="py-6 text-center text-xs text-mist">No reservations yet. Fund a commitment to create one.</p>}
             />
           </Panel>
         ) : null}
 
         {tab === "policy" ? (
+          s.pools.length === 0 ? (
+            <EmptyState title="No pool policies yet" note="Policy limits are enforced per pool once a pool exists." />
+          ) : (
           <div className="grid gap-5 lg:grid-cols-3">
             {s.pools.map((p) => (
               <Panel key={p.id}>
@@ -236,6 +248,7 @@ export function LiquidityView() {
               </Panel>
             ))}
           </div>
+          )
         ) : null}
       </div>
     </div>

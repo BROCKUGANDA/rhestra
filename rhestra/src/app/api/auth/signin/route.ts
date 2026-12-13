@@ -4,6 +4,8 @@ import { clientIp, rateLimit } from "@/server/rate-limit";
 import { logger } from "@/server/logger";
 import { verifyCredentials } from "@/server/accounts";
 import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/session";
+import { signInNoticeEmail } from "@/server/email";
+import { apiError, rateLimitedError } from "@/server/api-response";
 
 export const dynamic = "force-dynamic";
 
@@ -17,44 +19,26 @@ const bodySchema = z.object({
 export async function POST(req: Request) {
   const rl = rateLimit(`signin:${clientIp(req)}`, { limit: 10, windowMs: 60_000 });
   if (!rl.ok) {
-    return NextResponse.json(
-      { error: "rate_limited", message: "Too many sign-in attempts. Try again shortly." },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
-    );
+    return rateLimitedError("rate_limited", rl.retryAfterSeconds);
   }
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "invalid_body", message: "Enter a valid email and password." },
-      { status: 400 }
-    );
+    return apiError("invalid_body", "Enter a valid email and password.");
   }
 
   const result = await verifyCredentials(req, parsed.data.email, parsed.data.password);
   if (!result.ok) {
     if (result.code === "rate_limited" || result.code === "locked") {
-      return NextResponse.json(
-        {
-          error: result.code,
-          message:
-            result.code === "locked"
-              ? "Account temporarily locked after repeated failures. Try again in a few minutes."
-              : "Too many attempts. Try again shortly.",
-        },
-        { status: 429, headers: result.retryAfterSeconds ? { "Retry-After": String(result.retryAfterSeconds) } : undefined }
-      );
+      return rateLimitedError(result.code, result.retryAfterSeconds);
     }
     // Uniform message: never reveal whether the email exists.
-    return NextResponse.json(
-      { error: "invalid_credentials", message: "Email or password is incorrect." },
-      { status: 401 }
-    );
+    return apiError("invalid_credentials");
   }
 
   const account = result.account;
   const { token, payload } = createSession({
-    role: "member",
+    role: account.role ?? "member",
     orgId: account.orgId,
     label: account.label,
     email: account.email,
@@ -62,5 +46,12 @@ export async function POST(req: Request) {
   const res = NextResponse.json({ ok: true, session: payload });
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
   log.info("signin issued session", { workspace: account.orgId });
+  // Security notice: tell the account owner a session was opened. Fail-soft
+  // (never awaited into the response path, never breaks sign-in).
+  void signInNoticeEmail(account.email, {
+    workspace: account.orgId,
+    ip: clientIp(req),
+    at: new Date(),
+  }).catch(() => {});
   return res;
 }

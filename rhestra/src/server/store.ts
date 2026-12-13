@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import path from "path";
-import { buildSeed, type SeedState } from "./seed";
+import { buildSeed, emptySeed, type SeedState } from "./seed";
 import { ChainSim } from "./chain";
 import { config } from "./config";
 import { KoiosPreprodReader, shouldUseKoiosMainnet, shouldUseKoiosPreprod } from "./koios";
@@ -103,9 +103,9 @@ function load(): SeedState {
       const raw = readFileSync(DATA_FILE, "utf8");
       const parsed = JSON.parse(raw) as SeedState;
       // Validate minimally; reseed on structural mismatch.
-      if (parsed?.commitments?.length && parsed?.pools?.length) {
+      if (parsed?.commitments && parsed?.pools && parsed?.organizations && parsed?.params) {
         state = parsed;
-        if (ensureDemoSubscriptions(state)) persistNow();
+        if (config.seedDemoState && ensureDemoSubscriptions(state)) persistNow();
         chain = new ChainSim({ startedAt: parsed.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
         return state;
       }
@@ -118,7 +118,9 @@ function load(): SeedState {
     }
   }
   mkdirSync(DATA_DIR, { recursive: true });
-  state = buildSeed();
+  // Real deployments start empty; the demo dataset is opt-in (see
+  // config.seedDemoState). Every console view renders an empty state.
+  state = config.seedDemoState ? buildSeed() : emptySeed();
   chain = new ChainSim({ startedAt: state.seededAt, network: config.chainMode === "mainnet" ? "mainnet" : "preprod" });
   persistNow();
   return state;

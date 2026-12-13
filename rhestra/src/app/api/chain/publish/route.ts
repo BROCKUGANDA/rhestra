@@ -197,6 +197,7 @@ export async function POST(req: NextRequest) {
       slot: block.slot ?? 0,
       at: Date.now(),
       status: block.blockHeight != null ? "confirmed" : "submitted",
+      source: "chain",
     });
     persist();
     pushEvent({

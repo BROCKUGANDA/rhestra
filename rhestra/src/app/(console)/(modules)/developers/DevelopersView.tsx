@@ -73,6 +73,7 @@ interface WebhookResult {
   ok: boolean;
   payload: Record<string, unknown>;
   headers: Record<string, string>;
+  deliveries?: { target: string; ok: boolean; status: number | null; error?: string }[];
   note: string;
 }
 
@@ -92,6 +93,7 @@ export function DevelopersView() {
       });
       const data = await res.json();
       if (data.ok) setWhResult(data);
+      else setWhResult({ ok: false, payload: {}, headers: {}, note: data.message ?? "Webhook delivery failed." });
     } finally {
       setBusy(false);
     }
@@ -242,15 +244,21 @@ export function DevelopersView() {
                   <SectionHeading title="Subscriptions" note="Topics your service can subscribe to." />
                   {whInfo ? (
                     <div className="space-y-2">
-                      {whInfo.subscriptions.map((sub) => (
-                        <div key={sub.id} className="flex items-center justify-between rounded-card border border-hairline bg-alloy/25 px-3.5 py-2.5">
-                          <div>
-                            <span className="num text-xs text-porcelain">{sub.topic}</span>
-                            <div className="text-2xs text-mist">{sub.target}</div>
+                      {whInfo.subscriptions.length === 0 ? (
+                        <p className="text-xs text-mist">
+                          No webhook targets configured. Set RHESTRA_WEBHOOK_TARGETS (and RHESTRA_WEBHOOK_SECRET) on the server.
+                        </p>
+                      ) : (
+                        whInfo.subscriptions.map((sub) => (
+                          <div key={sub.id} className="flex items-center justify-between rounded-card border border-hairline bg-alloy/25 px-3.5 py-2.5">
+                            <div>
+                              <span className="num text-xs text-porcelain">{sub.topic}</span>
+                              <div className="text-2xs text-mist">{sub.target}</div>
+                            </div>
+                            <Badge tone="glacier">{sub.status}</Badge>
                           </div>
-                          <Badge tone="glacier">{sub.status}</Badge>
-                        </div>
-                      ))}
+                        ))
+                      )}
                       <div className="mt-3">
                         <KV k="Signature scheme" v={whInfo.signatureScheme} mono={false} />
                       </div>
@@ -267,7 +275,7 @@ export function DevelopersView() {
                     </Button>
                   )}
                   <div className="mt-5">
-                    <SectionHeading title="Fire a test delivery" note="Signs a payload for the newest protocol event and returns the exact headers your service would receive." />
+                    <SectionHeading title="Fire a test delivery" note="Signs a payload for the newest protocol event and delivers it to the configured endpoints." />
                     <Button variant="primary" loading={busy} onClick={() => void fireWebhook()}>
                       Send signed test webhook
                     </Button>
@@ -278,6 +286,16 @@ export function DevelopersView() {
                   {whResult ? (
                     <>
                       <KV k="Headers" v={<span className="num break-all text-2xs">{JSON.stringify(whResult.headers)}</span>} />
+                      {whResult.deliveries ? (
+                        <KV
+                          k="Deliveries"
+                          v={
+                            <span className="num break-all text-2xs">
+                              {whResult.deliveries.map((d) => `${d.target}: ${d.ok ? `ok ${d.status}` : `failed${d.status ? ` ${d.status}` : ""}${d.error ? ` (${d.error})` : ""}`}`).join("\n")}
+                            </span>
+                          }
+                        />
+                      ) : null}
                       <pre className="num mt-3 max-h-72 overflow-auto rounded-card border border-hairline bg-obsidian/70 p-3 text-2xs leading-relaxed text-glacier">
                         {JSON.stringify(whResult.payload, null, 2)}
                       </pre>
@@ -330,9 +348,12 @@ export function DevelopersView() {
                   </div>
                 </Panel>
                 <Panel>
-                  <SectionHeading title="Recent protocol transactions" note="The full tx ledger of this simulated preprod run." />
+                  <SectionHeading title="Recent protocol transactions" note="Protocol ledger: local engine records and real on-chain transactions." />
                   <div className="space-y-1">
-                    {s.commitments
+                    {s.commitments.every((c) => c.txs.length === 0) ? (
+                      <p className="py-4 text-xs text-mist">No transactions yet.</p>
+                    ) : (
+                      s.commitments
                       .flatMap((c) => c.txs.map((t) => ({ ...t, commitmentId: c.id })))
                       .sort((a, b) => b.at - a.at)
                       .slice(0, 12)
@@ -342,10 +363,11 @@ export function DevelopersView() {
                             <span className="text-porcelain">{shortHash(t.txHash, 8)}</span> · {t.purpose} · {t.commitmentId}
                           </span>
                           <span>
-                            block {t.blockHeight} · slot {t.slot} · fee {(t.feeLovelace / 1_000_000).toFixed(3)} ADA · {timeAgo(t.at)}
+                            {t.source === "chain" ? `block ${t.blockHeight} · slot ${t.slot}` : "local record"} · fee {(t.feeLovelace / 1_000_000).toFixed(3)} ADA · {timeAgo(t.at)}
                           </span>
                         </div>
-                      ))}
+                      ))
+                    )}
                   </div>
                 </Panel>
               </div>

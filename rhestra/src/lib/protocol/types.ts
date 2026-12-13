@@ -262,7 +262,14 @@ export interface ChainTxRef {
   blockHeight: number;
   slot: number;
   at: number;
-  status: "submitted" | "confirmed";
+  /**
+   * "local" = an engine/protocol-ledger receipt that was never submitted to a
+   * chain (no block, no explorer entry). "submitted"/"confirmed" only ever
+   * come from a real chain adapter.
+   */
+  status: "local" | "submitted" | "confirmed";
+  /** Where the record came from; absent on legacy records = "engine". */
+  source?: "engine" | "chain";
 }
 
 export type ProtocolSeverity = "info" | "attention" | "critical";

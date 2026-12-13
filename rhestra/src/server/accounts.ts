@@ -5,6 +5,7 @@ import { promisify } from "util";
 import { logger } from "./logger";
 import { rateLimit, clientIp } from "./rate-limit";
 import { isWorkspaceIdFormat } from "@/lib/protocol/workspaces";
+import type { Role } from "@/lib/protocol/rbac";
 
 /**
  * Local credential accounts for the RHESTRA console.
@@ -42,6 +43,8 @@ export interface AccountRecord {
   email: string;
   label: string;
   orgId: string;
+  /** Console role bound to this account's sessions (RBAC). */
+  role: Role;
   hash: string; // "scrypt$<saltB64>$<keyB64>"
   createdAt: number;
   failedAttempts: number;
@@ -64,6 +67,8 @@ function load(): AccountFile {
     if (existsSync(DATA_FILE)) {
       const parsed = JSON.parse(readFileSync(DATA_FILE, "utf8")) as AccountFile;
       if (parsed && parsed.version === 1 && Array.isArray(parsed.accounts)) {
+        // Accounts created before RBAC existed default to the member role.
+        for (const a of parsed.accounts) a.role ??= "member";
         cache = parsed;
         return cache;
       }
@@ -124,6 +129,7 @@ export async function createAccount(opts: {
   password: string;
   label?: string;
   orgId: string;
+  role?: Role;
 }): Promise<CreateAccountResult> {
   const file = load();
   const email = normalizeEmail(opts.email);
@@ -138,6 +144,7 @@ export async function createAccount(opts: {
     email,
     label: (opts.label?.trim() || email.split("@")[0] || "member").slice(0, 40),
     orgId: opts.orgId,
+    role: opts.role ?? "member",
     hash: await hashPassword(opts.password),
     createdAt: Date.now(),
     failedAttempts: 0,

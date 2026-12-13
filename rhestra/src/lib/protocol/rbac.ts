@@ -70,3 +70,23 @@ export function can(action: CapabilityAction, role: Role): boolean {
 export function roleLabel(role: Role): string {
   return ROLE_META[role].label;
 }
+
+/**
+ * Landing surface per role: where a freshly authenticated user is routed.
+ * Every console page stays readable to every role (viewers included); the
+ * home only decides what opens first.
+ */
+export const ROLE_HOME: Record<Role, string> = {
+  visitor: "/console",
+  member: "/console",
+  oracle: "/settlement",
+  arbitrator: "/console",
+  governance: "/governance",
+};
+
+export function roleHome(role: Role): string {
+  return ROLE_HOME[role] ?? "/console";
+}
+
+/** Roles a session may hold; visitor is unauthenticated and never assigned. */
+export const SIGNUP_ROLES: Role[] = ["member", "oracle", "arbitrator", "governance"];

@@ -131,6 +131,52 @@ const CIP30_API_NAMES: Record<string, string> = {
   vespr: "vespr",
 };
 
+/** Display metadata for well-known CIP-30 extensions. */
+const BROWSER_WALLET_META: Record<string, { name: string; glyph: string }> = {
+  nami: { name: "Nami", glyph: "N" },
+  eternl: { name: "Eternl", glyph: "E" },
+  lace: { name: "Lace", glyph: "L" },
+  vespr: { name: "Vespr", glyph: "V" },
+  flint: { name: "Flint", glyph: "F" },
+  gero: { name: "Gero", glyph: "G" },
+  typhon: { name: "Typhon", glyph: "T" },
+  yoroi: { name: "Yoroi", glyph: "Y" },
+  nufi: { name: "NuFi", glyph: "N" },
+  begin: { name: "Begin", glyph: "B" },
+};
+
+/**
+ * Discover real CIP-30 wallets injected into the page. This is the real
+ * wallet layer: the server can never see a browser extension, so discovery
+ * belongs here, not in /api/wallet (which is demo-only).
+ */
+function discoverBrowserWallets(): WalletDescriptor[] {
+  if (typeof window === "undefined") return [];
+  const cardano = (window as unknown as { cardano?: Record<string, unknown> }).cardano;
+  if (!cardano) return [];
+  const out: WalletDescriptor[] = [];
+  for (const [apiName, ext] of Object.entries(cardano)) {
+    if (apiName === "icon" || !ext || typeof ext !== "object") continue;
+    const e = ext as { enable?: unknown; name?: unknown };
+    if (typeof e.enable !== "function") continue;
+    const meta = BROWSER_WALLET_META[apiName];
+    const name = meta?.name ?? (typeof e.name === "string" && e.name ? e.name : apiName);
+    out.push({
+      id: apiName,
+      name,
+      apiName,
+      iconGlyph: (meta?.glyph ?? name.slice(0, 1)).toUpperCase(),
+      available: true,
+      supportedNetworks: ["preprod", "mainnet"],
+      balanceLovelace: 0,
+      balanceTusdm: 0,
+      address: "",
+      stakeAddress: "",
+    });
+  }
+  return out;
+}
+
 type RealConnectResult =
   | { kind: "connected"; connection: WalletSession }
   | { kind: "wrong_network"; actual: number; expected: number; guidance: string }
@@ -142,8 +188,7 @@ async function tryRealCip30Connect(
   expectedNet: AppNetwork
 ): Promise<RealConnectResult> {
   if (typeof window === "undefined") return null;
-  const apiName = CIP30_API_NAMES[walletId];
-  if (!apiName) return null;
+  const apiName = CIP30_API_NAMES[walletId] ?? walletId;
   const ext = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<unknown> }> }).cardano?.[apiName];
   if (!ext?.enable) return null;
   let cip30: {
@@ -380,6 +425,12 @@ export function AppStateProvider({
     }
   }, []);
 
+  // Load the signed-in identity once on mount so role-gated UI (nav,
+  // capability buttons) reflects the session cookie without a reload.
+  useEffect(() => {
+    void refreshSession();
+  }, [refreshSession]);
+
   const setIdentity = useCallback(
     async (opts: { role: Role; orgId?: string; email?: string }) => {
       try {
@@ -425,6 +476,13 @@ export function AppStateProvider({
   }, [pushToast]);
 
   const discoverWallets = useCallback(async (mode: SimulateMode) => {
+    // Real CIP-30 extensions first. The server has no way to see a browser
+    // wallet, so /api/wallet is only the explicitly-enabled demo registry.
+    const browser = mode === "normal" ? discoverBrowserWallets() : [];
+    if (browser.length > 0) {
+      setWallets(browser);
+      return browser;
+    }
     try {
       const res = await fetch(`/api/wallet?simulate=${mode}`);
       if (!res.ok) throw new Error(`Wallet discovery returned ${res.status}`);

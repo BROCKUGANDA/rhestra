@@ -4,6 +4,7 @@ import { clientIp, rateLimit } from "@/server/rate-limit";
 import { logger } from "@/server/logger";
 import { SESSION_COOKIE } from "@/server/session";
 import { isAdminApiPath, isAdminPagePath, isVisitorSession, verifySessionTokenEdge } from "@/server/session-edge";
+import { ERROR_CODES } from "@/lib/protocol/errors";
 
 /**
  * Edge middleware:
@@ -81,6 +82,8 @@ export async function middleware(req: NextRequest) {
           { status: 401 }
         );
       }
+      // Pages: send the visitor to sign in, remembering where they were
+      // so the auth screen can return them there (?next=).
       const signin = req.nextUrl.clone();
       signin.pathname = "/signin";
       signin.search = `next=${encodeURIComponent(pathname)}`;
@@ -105,14 +108,14 @@ export async function middleware(req: NextRequest) {
           if (o.host !== host) {
             log.warn("blocked cross-origin mutation", { origin, host });
             return NextResponse.json(
-              { error: "cross_origin_blocked", message: "Cross-origin mutations are not allowed." },
-              { status: 403 }
+              { error: "cross_origin_blocked", message: ERROR_CODES.cross_origin_blocked.message },
+              { status: ERROR_CODES.cross_origin_blocked.status }
             );
           }
         } catch {
           return NextResponse.json(
-            { error: "bad_origin", message: "Malformed Origin header." },
-            { status: 400 }
+            { error: "bad_origin", message: ERROR_CODES.bad_origin.message },
+            { status: ERROR_CODES.bad_origin.status }
           );
         }
       }
@@ -120,8 +123,8 @@ export async function middleware(req: NextRequest) {
       const rl = rateLimit(`mut:${clientIp(req)}`, { limit: 120, windowMs: 60_000 });
       if (!rl.ok) {
         return NextResponse.json(
-          { error: "rate_limited", message: "Too many requests; slow down." },
-          { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+          { error: "rate_limited", message: ERROR_CODES.rate_limited.message },
+          { status: ERROR_CODES.rate_limited.status, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
         );
       }
     }

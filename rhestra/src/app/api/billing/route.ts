@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
 
       if (body.action === "sandbox_pay") {
         const provider = getPaymentProvider();
-        if (provider.mode !== "sandbox") {
+        if (!provider || provider.mode !== "sandbox") {
           return NextResponse.json(
             { error: "not_sandbox", message: "Live payment keys are configured; complete checkout at the provider." },
             { status: 400 }
@@ -117,6 +117,12 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "not_found", message: "Invoice not found." }, { status: 404 });
         }
         const provider = getPaymentProvider();
+        if (!provider) {
+          return NextResponse.json(
+            { error: "payments_not_configured", message: "No payment provider is configured on this server (set PAYSTACK_SECRET_KEY)." },
+            { status: 503 }
+          );
+        }
         const v = await provider.verify(body.reference);
         if (v.status !== "success") {
           return NextResponse.json({ ok: true, settled: false, status: v.status, invoice: existing });
@@ -135,6 +141,12 @@ export async function POST(req: NextRequest) {
       // --- checkout -------------------------------------------------------
       const plan = PLANS.find((p) => p.id === body.planId)!;
       const provider = getPaymentProvider();
+      if (!provider) {
+        return NextResponse.json(
+          { error: "payments_not_configured", message: "No payment provider is configured on this server (set PAYSTACK_SECRET_KEY)." },
+          { status: 503 }
+        );
+      }
       const reference = `rhestra-pay-${randomUUID().slice(0, 12)}`;
       const invoice = {
         id: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,

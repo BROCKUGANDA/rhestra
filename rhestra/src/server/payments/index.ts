@@ -103,15 +103,31 @@ export const PLANS: BillingPlan[] = [
   },
 ];
 
-export function getPaymentProvider(): PaymentProvider {
+/**
+ * The active payment provider, or null when neither Paystack keys nor the
+ * explicitly-enabled sandbox are configured. Callers must treat null as
+ * "billing unavailable" (503) - never settle an invoice without a provider.
+ */
+export function getPaymentProvider(): PaymentProvider | null {
   if (config.paystackSecret) {
     return new PaystackProvider(config.paystackSecret);
   }
-  return new SandboxPaymentProvider();
+  if (config.paymentsSandboxEnabled) {
+    return new SandboxPaymentProvider();
+  }
+  return null;
 }
 
 export function paymentProviderInfo() {
   const provider = getPaymentProvider();
+  if (!provider) {
+    return {
+      name: "Not configured",
+      mode: "unconfigured" as const,
+      supportsWebhook: false,
+      liveKeysConfigured: false,
+    };
+  }
   return {
     name: provider.name,
     mode: provider.mode,

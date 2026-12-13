@@ -10,6 +10,7 @@ import { ProtocolGlyph, type GlyphName } from "@/components/glyphs/ProtocolGlyph
 import { Badge, Button, Select, KV, Input } from "@/components/primitives/ui";
 import { Modal } from "@/components/primitives/overlays";
 import { PROTOCOL_VERSION } from "@/lib/protocol/types";
+import type { Role } from "@/lib/protocol/rbac";
 import { formatAsset } from "@/lib/protocol/format";
 import { identityInitial, identityMenuItems, nextMenuIndex } from "@/lib/client/identity-menu";
 
@@ -21,6 +22,20 @@ interface NavItem {
   href: string;
   label: string;
   glyph: GlyphName;
+  /** Roles that see this item; omitted = every role (all pages stay readable). */
+  roles?: Role[];
+}
+
+/** Role-filtered navigation: write-centric modules only appear for roles
+ *  that can act there; read-only surfaces stay visible to everyone.
+ *  Unknown session (first paint) shows everything - filtering applies once
+ *  the role is known, so nothing flashes out of the nav. */
+function navGroupsFor(role?: Role): { group: string; items: NavItem[] }[] {
+  if (!role) return NAV_GROUPS;
+  return NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => !i.roles || i.roles.includes(role)),
+  })).filter((g) => g.items.length > 0);
 }
 
 const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
@@ -39,11 +54,11 @@ const NAV_GROUPS: { group: string; items: NavItem[] }[] = [
   {
     group: "Operations",
     items: [
-      { href: "/studio", label: "Commitment Studio", glyph: "commitment" },
+      { href: "/studio", label: "Commitment Studio", glyph: "commitment", roles: ["member", "governance"] },
       { href: "/settlement", label: "Settlement Network", glyph: "settlement" },
       { href: "/treasury", label: "Treasury Console", glyph: "treasury" },
       { href: "/evidence", label: "Evidence Registry", glyph: "evidence" },
-      { href: "/billing", label: "Billing & Plans", glyph: "capital" },
+      { href: "/billing", label: "Billing & Plans", glyph: "capital", roles: ["member", "governance"] },
     ],
   },
   {
@@ -115,7 +130,7 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
             </div>
             <div>
               <div className="font-medium text-porcelain">{wallet.walletName}</div>
-              <div className="label-micro">Network id {wallet.networkId} - preprod</div>
+              <div className="label-micro">Network id {wallet.networkId} - {wallet.networkId === 1 ? "mainnet" : "preprod"}</div>
             </div>
           </div>
           <KV k="Address" v={wallet.address} />
@@ -123,9 +138,9 @@ function WalletModal({ open, onClose }: { open: boolean; onClose: () => void }) 
           <KV k="ADA" v={formatAsset(wallet.balanceLovelace, "ada")} />
           <KV k="tUSDM" v={formatAsset(wallet.balanceTusdm, "tusdm")} />
           <p className="mt-3 rounded-card border border-hairline bg-alloy/25 px-3 py-2.5 text-xs leading-relaxed text-mist">
-            Simulated wallet in this demo: balances are illustrative and every submission is
-            labeled simulated. With a real CIP-30 wallet (MeshJS BrowserWallet), transactions are
-            built against a Blockfrost/Koios-compatible provider and tracked pending → confirmed/failed.
+            {wallet.real
+              ? "Connected through your CIP-30 extension: address and balance come from the wallet itself, and every transaction must be signed by it."
+              : "Simulated wallet in demo mode: balances are illustrative and every submission is labeled simulated. Install a CIP-30 extension to connect a real wallet."}
           </p>
           <div className="mt-4">
             <Button variant="secondary" size="sm" onClick={() => { disconnectWallet(); onClose(); }}>
@@ -559,7 +574,7 @@ function MobileNavDrawer({
                 </svg>
               </button>
             </div>
-            {NAV_GROUPS.map((g) => (
+            {navGroupsFor(session?.role).map((g) => (
               <div key={g.group} className="pb-4">
                 <div className="label-micro px-2 pb-1.5">{g.group}</div>
                 {g.items.map((item) => {
@@ -865,7 +880,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="text-2xs text-mist">Commitment-native finance</div>
         </div>
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
-          {NAV_GROUPS.map((g) => (
+          {navGroupsFor(session?.role).map((g) => (
             <div key={g.group}>
               <div className="label-micro px-2 pb-1.5">{g.group}</div>
               {g.items.map((item) => {

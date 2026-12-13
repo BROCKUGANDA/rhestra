@@ -29,7 +29,7 @@ interface Plan {
 
 interface ProviderInfo {
   name: string;
-  mode: "live" | "test" | "sandbox";
+  mode: "live" | "test" | "sandbox" | "unconfigured";
   supportsWebhook: boolean;
   liveKeysConfigured: boolean;
 }

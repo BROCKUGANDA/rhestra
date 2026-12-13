@@ -42,6 +42,64 @@ function sha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+/** Protocol parameters for a fresh (unseeded) deployment. */
+export function defaultParams(now = Date.now()): ProtocolParams {
+  const past = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
+  return {
+    settlementFeeBps: 25,
+    originationFeeBps: 40,
+    minCollateralRatioBps: 11_000,
+    maxFundingWindowDays: 45,
+    minCommitmentLovelace: 10_000_000,
+    treasuryAddress: "addr_test1qrhestratreasury0x7ucm5e2g8v3k",
+    disputeBondLovelace: 250_000_000,
+    version: 3,
+    updatedAt: past(9),
+    history: [
+      {
+        id: "PC-118",
+        at: past(9),
+        param: "settlementFeeBps",
+        from: "30",
+        to: "25",
+        proposal: "RIP-118: reduce settlement fee after volume milestone",
+        approvedBy: "Governance multi-sig (4 of 6)",
+        txHash: sha("tx-gov-118"),
+      },
+      {
+        id: "PC-104",
+        at: past(23),
+        param: "minCollateralRatioBps",
+        from: "10,500",
+        to: "11,000",
+        proposal: "RIP-104: raise minimum collateral coverage to 110%",
+        approvedBy: "Governance multi-sig (5 of 6)",
+        txHash: sha("tx-gov-104"),
+      },
+    ],
+  };
+}
+
+/**
+ * Empty protocol state for a real deployment: no organizations,
+ * commitments, pools, reservations, events or subscriptions. Views must
+ * render their empty states against this shape.
+ */
+export function emptySeed(now = Date.now()): SeedState {
+  return {
+    seededAt: now,
+    organizations: [],
+    commitments: [],
+    pools: [],
+    reservations: [],
+    params: defaultParams(now),
+    events: [],
+    invoices: [],
+    subscriptions: [],
+    txCounter: 0,
+  };
+}
+
 function evidence(
   id: string,
   label: string,
@@ -179,10 +237,13 @@ export function buildSeed(now = Date.now()): SeedState {
     purpose,
     txHash: sha(`seed:${purpose}:${++txSeedCounter}`),
     feeLovelace: 168_000 + (txSeedCounter % 7) * 1_977,
-    blockHeight: 2_913_000 + txSeedCounter * 13,
-    slot: 64_200_000 + txSeedCounter * 20,
+    // Seeded history is illustrative: no chain submission backs it, so the
+    // record is local (no block/slot) rather than a fake confirmation.
+    blockHeight: 0,
+    slot: 0,
     at,
-    status: "confirmed",
+    status: "local",
+    source: "engine",
   });
 
   /* ---------------- The reference commitment graph: Solara Grid Works ---------------- */
@@ -946,39 +1007,7 @@ export function buildSeed(now = Date.now()): SeedState {
 
   /* ---------------- Governance parameters ---------------- */
 
-  const params: ProtocolParams = {
-    settlementFeeBps: 25,
-    originationFeeBps: 40,
-    minCollateralRatioBps: 11_000,
-    maxFundingWindowDays: 45,
-    minCommitmentLovelace: 10_000_000,
-    treasuryAddress: "addr_test1qrhestratreasury0x7ucm5e2g8v3k",
-    disputeBondLovelace: 250_000_000,
-    version: 3,
-    updatedAt: past(9),
-    history: [
-      {
-        id: "PC-118",
-        at: past(9),
-        param: "settlementFeeBps",
-        from: "30",
-        to: "25",
-        proposal: "RIP-118: reduce settlement fee after volume milestone",
-        approvedBy: "Governance multi-sig (4 of 6)",
-        txHash: sha("tx-gov-118"),
-      },
-      {
-        id: "PC-104",
-        at: past(23),
-        param: "minCollateralRatioBps",
-        from: "10,500",
-        to: "11,000",
-        proposal: "RIP-104: raise minimum collateral coverage to 110%",
-        approvedBy: "Governance multi-sig (5 of 6)",
-        txHash: sha("tx-gov-104"),
-      },
-    ],
-  };
+  const params: ProtocolParams = defaultParams(now);
 
   /* ---------------- Recent protocol events ---------------- */
 

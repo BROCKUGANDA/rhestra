@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { commitmentEventEmail, sendEmail, welcomeEmail } from "@/server/email";
+import { commitmentEventEmail, sendEmail, signInNoticeEmail, welcomeEmail } from "@/server/email";
 
 describe("sendEmail", () => {
   it("skips without an API key and never calls the provider", async () => {
@@ -65,5 +65,38 @@ describe("templates", () => {
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
     expect(r.ok).toBe(true);
+  });
+
+  it("welcome email cc's the workspace and never duplicates the recipient", async () => {
+    let body: Record<string, unknown> = {};
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ id: "m" }), { status: 200 });
+    });
+    await welcomeEmail("new@acme.test", "org_acme", "Acme Solar", {
+      apiKey: "re_test_key",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      cc: ["owner@acme.test", "new@acme.test", "owner@acme.test"],
+    });
+    expect(body.cc).toEqual(["owner@acme.test"]);
+  });
+
+  it("sign-in notice names the workspace, time and IP", async () => {
+    let body: Record<string, unknown> = {};
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ id: "m" }), { status: 200 });
+    });
+    const r = await signInNoticeEmail(
+      "member@acme.test",
+      { workspace: "org_acme", ip: "203.0.113.7", at: new Date("2026-12-13T10:00:00Z") },
+      { apiKey: "re_test_key", fetchImpl: fetchImpl as unknown as typeof fetch },
+    );
+    expect(r.ok).toBe(true);
+    expect(body.to).toBe("member@acme.test");
+    const text = String(body.text);
+    expect(text).toContain("org_acme");
+    expect(text).toContain("203.0.113.7");
+    expect(text).toContain("2026");
   });
 });

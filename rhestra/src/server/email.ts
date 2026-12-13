@@ -16,6 +16,8 @@ const log = logger("email");
 
 export interface SendEmailInput {
   to: string | string[];
+  /** Additional recipients (Resend `cc`). Deduplicated against `to`. */
+  cc?: string | string[];
   subject: string;
   html: string;
   text: string;
@@ -44,13 +46,18 @@ export async function sendEmail(input: SendEmailInput, deps: EmailDeps = {}): Pr
   }
   const from = deps.from ?? config.emailFrom;
   const doFetch = deps.fetchImpl ?? fetch;
+  const to = Array.isArray(input.to) ? [...new Set(input.to)] : input.to;
+  const cc = [...new Set(Array.isArray(input.cc) ? input.cc : input.cc ? [input.cc] : [])].filter(
+    (e) => !(Array.isArray(to) ? to.includes(e) : to === e)
+  );
   try {
     const res = await doFetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from,
-        to: input.to,
+        to,
+        ...(cc.length ? { cc } : {}),
         subject: input.subject,
         html: input.html,
         text: input.text,
@@ -149,7 +156,12 @@ export function commitmentEventEmail(
   );
 }
 
-export function welcomeEmail(email: string, orgId: string, orgName?: string, deps: EmailDeps = {}): Promise<SendEmailResult> {
+export function welcomeEmail(
+  email: string,
+  orgId: string,
+  orgName?: string,
+  deps: EmailDeps & { cc?: string[] } = {},
+): Promise<SendEmailResult> {
   const title = "Welcome to Rhestra";
   const lines = [
     `Your ${orgName ?? orgId} workspace is ready.`,
@@ -158,8 +170,33 @@ export function welcomeEmail(email: string, orgId: string, orgName?: string, dep
   return sendEmail(
     {
       to: email,
+      ...(deps.cc?.length ? { cc: deps.cc } : {}),
       subject: "Welcome to Rhestra — your workspace is ready",
       html: layout(title, lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join(""), { label: "Open console", url: `${SITE}/console` }),
+      text: textVersion(title, lines),
+    },
+    deps,
+  );
+}
+
+/** Sign-in security notice to the account owner. */
+export function signInNoticeEmail(
+  email: string,
+  ctx: { workspace?: string; ip?: string; at?: Date },
+  deps: EmailDeps = {},
+): Promise<SendEmailResult> {
+  const title = "New sign-in to your Rhestra account";
+  const lines = [
+    `A session was opened for ${email}${ctx.workspace ? ` in ${ctx.workspace}` : ""}.`,
+    `Time: ${(ctx.at ?? new Date()).toUTCString()}`,
+    ...(ctx.ip ? [`IP address: ${ctx.ip}`] : []),
+    "If this was not you, change your password immediately and contact the workspace owner.",
+  ];
+  return sendEmail(
+    {
+      to: email,
+      subject: "Rhestra — new sign-in to your account",
+      html: layout(title, lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join("")),
       text: textVersion(title, lines),
     },
     deps,
@@ -177,7 +214,12 @@ export function invoicePaidEmail(
     `Reference: ${invoice.reference}`,
     "Your subscription is active for the next 30 days.",
   ];
-  const recipients = new Set<string>([...safeOrgEmails(invoice.orgId), config.contactEmail]);
+  const orgEmails = safeOrgEmails(invoice.orgId);
+  // Receipt goes to the paying workspace; the owner copy only when the
+  // workspace has no account emails (otherwise it is a duplicate).
+  const recipients = new Set<string>(
+    orgEmails.length ? orgEmails : [config.contactEmail]
+  );
   return sendEmail(
     {
       to: [...recipients],

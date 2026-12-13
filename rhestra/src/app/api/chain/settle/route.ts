@@ -190,6 +190,7 @@ export async function POST(req: NextRequest) {
         slot: step.slot ?? 0,
         at: Date.now(),
         status: step.blockHeight != null ? "confirmed" : "submitted",
+        source: "chain",
       });
     }
     if (settled.prepareStep) c.onchainPrepareTxHash = settled.prepareStep.txHash;

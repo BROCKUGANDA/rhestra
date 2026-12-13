@@ -101,17 +101,19 @@ export class ChainSim {
     material: string,
     feeLovelace = 174_833
   ): ChainTxRef {
+    // Engine-local receipt: this hash was never submitted to a chain, so it
+    // carries no block/slot and is status "local" (never "confirmed").
+    // Real chain adapters record their own refs with source:"chain".
     const txHash = this.txHash(material);
-    const slot = this.slot;
     return {
       purpose,
       txHash,
       feeLovelace,
-      blockHeight: this.blockHeight,
-      slot,
+      blockHeight: 0,
+      slot: 0,
       at: Date.now(),
-      // Simulated confirmation after the next block observation.
-      status: "confirmed",
+      status: "local",
+      source: "engine",
     };
   }
 }

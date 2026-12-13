@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   DataTable,
+  EmptyState,
   Panel,
   PageHeader,
   SectionHeading,
@@ -22,15 +23,32 @@ import { useAppState } from "@/lib/client/store";
 import { buildTreasuryCsv, downloadTextFile, hasTreasuryRows, treasuryExportFileName } from "@/lib/client/export";
 
 export function TreasuryView() {
-  const { pushToast } = useAppState();
-  const [orgId, setOrgId] = useState("org_solara");
+  const { session, pushToast } = useAppState();
+  const [orgId, setOrgId] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
 
   return (
     <ModuleFrame>
       {(s) => {
-        const org: Organization =
-          s.organizations.find((o) => o.id === orgId) ?? s.organizations[0];
+        // Default to the signed-in member's workspace, then the first org.
+        const org: Organization | undefined =
+          s.organizations.find((o) => o.id === (orgId || session?.orgId)) ?? s.organizations[0];
+        if (!org) {
+          return (
+            <div>
+              <PageHeader
+                glyph={<ProtocolGlyph name="treasury" size={22} />}
+                module="Treasury Console"
+                title="Organizational capital and scheduled obligations"
+                lede="One view of the organization's commitments: what is locked as collateral, what matures this month, and whether the treasury comfortably covers the settlement calendar."
+              />
+              <EmptyState
+                title="No organization yet"
+                note="Treasury views appear once your workspace exists. Create an account or join a workspace to begin."
+              />
+            </div>
+          );
+        }
         const mine = s.commitments.filter((c) => c.orgId === org.id);
 
         const exportTreasuryCsv = () => {
@@ -94,7 +112,7 @@ export function TreasuryView() {
                     <label htmlFor="treasury-org" className="sr-only">
                       Organization workspace
                     </label>
-                    <Select id="treasury-org" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+                    <Select id="treasury-org" value={org.id} onChange={(e) => setOrgId(e.target.value)}>
                       {s.organizations.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.name}

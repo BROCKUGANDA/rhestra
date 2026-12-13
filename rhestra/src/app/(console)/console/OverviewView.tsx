@@ -239,21 +239,31 @@ export function OverviewView() {
                     note="Sorted by maturity - the nearest settlement windows first."
                   />
                   <div className="space-y-2">
-                    {pulse.map((c) => (
-                      <CommitmentRow key={c.id} c={c} onSelect={(id) => setGraphSel(id)} />
-                    ))}
+                    {pulse.length === 0 ? (
+                      <p className="py-4 text-xs text-mist">
+                        No live commitments yet. Create one in Commitment Studio to see it here.
+                      </p>
+                    ) : (
+                      pulse.map((c) => (
+                        <CommitmentRow key={c.id} c={c} onSelect={(id) => setGraphSel(id)} />
+                      ))
+                    )}
                   </div>
                 </Panel>
                 <Panel>
                   <SectionHeading title="Reserved capital" note="Per-pool reservation ratios." />
                   <Trendline data={flow} tone="violet" width={320} height={64} />
                   <div className="mt-4 space-y-3">
-                    {utilization.map((u) => (
-                      <div key={u.label} className="flex items-center justify-between gap-3">
-                        <span className="text-[13px] text-porcelain">{u.label}</span>
-                        <span className="num text-xs text-mist">{u.display}</span>
-                      </div>
-                    ))}
+                    {utilization.length === 0 ? (
+                      <p className="text-xs text-mist">No liquidity pools yet.</p>
+                    ) : (
+                      utilization.map((u) => (
+                        <div key={u.label} className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] text-porcelain">{u.label}</span>
+                          <span className="num text-xs text-mist">{u.display}</span>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </Panel>
               </div>
@@ -268,9 +278,11 @@ export function OverviewView() {
                   action={<Badge tone="ion" dot>Streaming</Badge>}
                 />
                 <div className="max-h-[300px] overflow-y-auto pr-1">
-                  {s.events.slice(0, 14).map((e) => (
-                    <FeedRow key={e.id} event={e} />
-                  ))}
+                  {s.events.length === 0 ? (
+                    <p className="py-4 text-xs text-mist">No protocol events yet. Actions emit auditable events here.</p>
+                  ) : (
+                    s.events.slice(0, 14).map((e) => <FeedRow key={e.id} event={e} />)
+                  )}
                 </div>
               </Panel>
               <Panel>

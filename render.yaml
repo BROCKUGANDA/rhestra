@@ -35,6 +35,14 @@ services:
         sync: false
       - key: PAYSTACK_SECRET_KEY
         sync: false
+      # Signing secret for outbound Developer Gateway webhook deliveries
+      # (HMAC-SHA256, X-Rhestra-Signature). Paystack's own webhook is signed
+      # with PAYSTACK_SECRET_KEY, not this value.
+      - key: RHESTRA_WEBHOOK_SECRET
+        sync: false
+      # Comma-separated delivery targets, e.g. https://your-service.example/hooks
+      - key: RHESTRA_WEBHOOK_TARGETS
+        sync: false
       - key: KOIOS_PREPROD_KEY
         sync: false
       - key: RHESTRA_CHAIN_MODE

@@ -11,6 +11,7 @@ import {
   type Role,
 } from "@/server/session";
 import { ACTION_ROLES } from "@/lib/protocol/rbac";
+import { apiError, rateLimitedError } from "@/server/api-response";
 
 export const dynamic = "force-dynamic";
 
@@ -57,17 +58,17 @@ export async function POST(req: NextRequest) {
     );
   }
   if (!rl.ok) {
-    return NextResponse.json({ error: "rate_limited", message: "Too many identity changes." }, { status: 429 });
+    return rateLimitedError("rate_limited", rl.retryAfterSeconds, "Too many identity changes.");
   }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "invalid_body", message: parsed.error.issues.map((i) => i.message).join("; ") || "Invalid session request." },
-      { status: 400 }
-    );
+    return apiError("invalid_body", parsed.error.issues.map((i) => i.message).join("; ") || undefined);
   }
   const { role, orgId, label, email } = parsed.data;
-  const effectiveOrg = ORGS.includes(orgId ?? "") ? orgId : role === "member" ? "org_kilifi" : undefined;
+  // The demo body only accepts authenticated roles, so every issued
+  // session carries a workspace: a known one when requested, else the
+  // default. (Previously operator roles silently lost their orgId.)
+  const effectiveOrg = ORGS.includes(orgId ?? "") ? orgId : "org_kilifi";
   const { token, payload } = createSession({
     role,
     orgId: effectiveOrg,

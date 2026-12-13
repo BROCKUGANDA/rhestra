@@ -7,6 +7,8 @@ import dynamic from "next/dynamic";
 import { RhestraSymbol } from "@/components/glyphs/RhestraLogo";
 import { ProtocolGlyph, type GlyphName } from "@/components/glyphs/ProtocolGlyph";
 import { WORKSPACES } from "@/lib/protocol/workspaces";
+import { ROLE_META, roleHome, type Role } from "@/lib/protocol/rbac";
+import { friendlyError, fieldErrorsFrom, type ApiErrorBody, type FieldErrors } from "@/lib/protocol/errors";
 import { useAppState } from "@/lib/client/store";
 import type { AuthPhase, AuthFocus } from "@/components/three/AuthLattice";
 
@@ -191,7 +193,7 @@ function StrengthMeter({ score }: { score: number }) {
 /* Auth screen                                                      */
 /* ---------------------------------------------------------------- */
 
-export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
+export function AuthScreen({ mode, allowedRoles }: { mode: "signin" | "signup"; allowedRoles?: Role[] }) {
   const router = useRouter();
   const { refreshSession, pushToast } = useAppState();
 
@@ -200,11 +202,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   const [label, setLabel] = useState("");
   const [orgId, setOrgId] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
+  const [role, setRole] = useState<Role>("member");
   const [showPw, setShowPw] = useState(false);
   const [focus, setFocus] = useState<AuthFocus>(null);
   const [phase, setPhase] = useState<AuthPhase>("idle");
   const [formError, setFormError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [attempted, setAttempted] = useState(false);
 
   const strength = mode === "signup" ? strengthScore(password) : 0;
@@ -217,7 +220,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   );
 
   function validate(): boolean {
-    const errs: { email?: string; password?: string } = {};
+    const errs: FieldErrors = {};
     if (!emailValid) errs.email = email ? "Enter a valid email address." : "Email is required.";
     if (mode === "signin") {
       if (!password) errs.password = "Password is required.";
@@ -227,7 +230,10 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
           ? "Use at least 10 characters."
           : "Include at least one letter and one digit.";
     }
-    setFieldErrors(errs);
+    // Merge: this only re-validates the locally-editable fields, so a
+    // server-side error on another field (workspace, role) is kept until
+    // the next submission.
+    setFieldErrors((prev) => ({ ...prev, email: errs.email, password: errs.password }));
     return Object.keys(errs).length === 0;
   }
 
@@ -259,14 +265,19 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                 label: label.trim() || undefined,
                 orgId: orgId.trim() || undefined,
                 workspaceName: workspaceName.trim() || undefined,
+                role,
               }
         ),
       });
       const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; message?: string }
+        | (ApiErrorBody & { ok?: boolean; session?: { role?: Role } })
         | null;
       if (!res.ok || !data?.ok) {
-        setFormError(data?.message ?? "Something went wrong. Try again.");
+        // Friendly catalog message in the banner, plus inline field errors
+        // for codes that belong to a specific input (email taken, workspace
+        // format, disallowed role, bad credentials).
+        setFormError(friendlyError(data, res.status));
+        setFieldErrors((prev) => ({ ...prev, ...fieldErrorsFrom(data) }));
         setPhase("error");
         setTimeout(() => setPhase("idle"), 1400);
         return;
@@ -274,7 +285,12 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
       setPhase("success");
       pushToast({ title: "Signed in", detail: "Session cookie issued - 8h validity.", tone: "success" });
       await refreshSession();
-      router.replace("/console");
+      // Role-based landing: honor a safe ?next= return path, else the
+      // role's home surface (member: console, oracle: settlement,
+      // governance: governance centre).
+      const nextParam = new URLSearchParams(window.location.search).get("next");
+      const safeNext = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : null;
+      router.replace(safeNext ?? roleHome(data.session?.role ?? role));
     } catch {
       setFormError("Network unavailable. Check your connection and retry.");
       setPhase("error");
@@ -400,6 +416,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                       label="Workspace ID"
                       accent="glacier"
                       icon={<OrgIcon active={focus === "workspace"} />}
+                      error={fieldErrors.workspace}
                       hint="Pick an existing ID, or invent your own (org_acme) to create a new workspace."
                     >
                       {(props) => (
@@ -467,6 +484,39 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
                       />
                     )}
                   </LatticeField>
+
+                  {allowedRoles && allowedRoles.length > 1 ? (
+                    <div>
+                      <span className="label-micro block">Console role</span>
+                      <div className="mt-1.5 grid grid-cols-2 gap-2">
+                        {allowedRoles.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setRole(r)}
+                            aria-pressed={role === r}
+                            className={`rounded-card border px-3 py-2 text-left transition-colors duration-micro ${
+                              role === r
+                                ? "border-violet-singularity/60 bg-violet-singularity/10 text-porcelain"
+                                : "border-hairline text-mist hover:border-hairline-strong hover:text-porcelain"
+                            }`}
+                          >
+                            <span className="block text-xs font-medium">{ROLE_META[r].label}</span>
+                            <span className="mt-0.5 block text-2xs leading-snug">{ROLE_META[r].blurb}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {fieldErrors.role ? (
+                        <p className="mt-1.5 text-xs text-ember" role="alert">
+                          {fieldErrors.role}
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-xs text-mist">
+                          Each role lands on its own surface and only sees the capabilities it holds.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                 </>
               ) : null}
 
@@ -516,8 +566,8 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               </p>
               <p className="mt-2.5 text-2xs leading-relaxed text-mist/80">
                 Just looking? The{" "}
-                <Link href="/console" className="underline decoration-hairline underline-offset-2 hover:text-porcelain">
-                  console is readable as a visitor
+                <Link href="/exchange" className="underline decoration-hairline underline-offset-2 hover:text-porcelain">
+                  markets, registries and graph are readable as a visitor
                 </Link>{" "}
                 - no account required, capabilities limited to observation.
               </p>

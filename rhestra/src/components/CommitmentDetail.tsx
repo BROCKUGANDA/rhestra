@@ -893,7 +893,8 @@ export function CommitmentDetailDrawer({
                 >
                   <span className="text-mist">{t.purpose.replace("_", " ")}</span>
                   <span className="num text-mist">
-                    {shortHash(t.txHash)} · fee {formatAsset(t.feeLovelace, "ada", { decimals: 2 })} · block {t.blockHeight}
+                    {shortHash(t.txHash)} · fee {formatAsset(t.feeLovelace, "ada", { decimals: 2 })} ·{" "}
+                    {t.source === "chain" ? `block ${t.blockHeight}` : "local record"}
                   </span>
                 </motion.div>
               ))}

@@ -100,9 +100,10 @@ motion support, optional sound cues (muted by default) and opt-in haptics.
   zod validates every mutating payload; SSE reconnect uses jittered exponential
   backoff; client fetches dedupe through an AbortController.
 - **Payments** - `PaymentProvider` seam with a full Paystack adapter
-  (initialize, verify, HMAC-SHA512-verified idempotent webhooks) and a
-  disclosed sandbox ledger when keys are absent. Billing module: plans,
-  checkout, invoices, subscriptions, cancellation.
+  (initialize, verify, HMAC-SHA512-verified idempotent webhooks). Without
+  keys, billing is unavailable (503) unless the local sandbox ledger is
+  explicitly enabled (`RHESTRA_PAYMENTS_SANDBOX=enabled`, never silently).
+  Billing module: plans, checkout, invoices, subscriptions, cancellation.
 - **Operations** - /api/health probe, /api/openapi (OpenAPI 3.1 contract for
   SDK generation), route-level error boundaries, styled 404, loading states,
   structured JSON logging, central env config (SESSION_SECRET,
@@ -126,6 +127,6 @@ Developer Gateway.
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `SESSION_SECRET` | HMAC key for session cookies | ephemeral dev value (warned) |
-| `PAYSTACK_SECRET_KEY` | `sk_live_...`/`sk_test_...`; absent => sandbox provider | unset |
+| `PAYSTACK_SECRET_KEY` | `sk_live_...`/`sk_test_...`; absent => billing 503 (sandbox only if explicitly enabled) | unset |
 | `NEXT_PUBLIC_SITE_URL` | canonical origin for SEO artifacts | `http://localhost:3000` |
 | `RHESTRA_CONTACT_EMAIL` | legal contact in JSON-LD and documents | `legal@rhestra.example` |

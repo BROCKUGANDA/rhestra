@@ -50,8 +50,23 @@ export const config = {
   },
   /** HMAC secret for signed session cookies. */
   sessionSecret: secret("SESSION_SECRET", "rhestra-dev-session-secret"),
-  /** Paystack secret key (sk_live_… / sk_test_…). Absent => sandbox provider. */
+  /** Paystack secret key (sk_live_… / sk_test_…). Absent => no payment provider. */
   paystackSecret: optional("PAYSTACK_SECRET_KEY"),
+  /**
+   * Local sandbox payment provider. Default OFF: without Paystack keys the
+   * billing endpoints answer 503 instead of silently settling invoices for
+   * free. Turn it on only for local demos with
+   * RHESTRA_PAYMENTS_SANDBOX=enabled (and, in production, also
+   * RHESTRA_PAYMENTS_SANDBOX_ALLOW_PROD=true). Tests get it as a test double.
+   */
+  get paymentsSandboxEnabled(): boolean {
+    if (process.env.NODE_ENV === "test") return true;
+    if (optional("RHESTRA_PAYMENTS_SANDBOX")?.toLowerCase() !== "enabled") return false;
+    if (process.env.NODE_ENV === "production") {
+      return optional("RHESTRA_PAYMENTS_SANDBOX_ALLOW_PROD")?.toLowerCase() === "true";
+    }
+    return true;
+  },
   /** Koios preprod API key. Present => live Koios tip reads are attempted. */
   koiosPreprodKey: optional("KOIOS_PREPROD_KEY"),
   /** Koios preprod base URL (no trailing path); overridable for tests/self-hosted. */
@@ -99,6 +114,30 @@ export const config = {
       return optional("RHESTRA_DEMO_SESSIONS_ALLOW_PROD")?.toLowerCase() === "true";
     }
     return true;
+  },
+  /**
+   * Roles offered at self-service signup. Production defaults to member only;
+   * elevated operator roles (oracle/arbitrator/governance) are offered in
+   * non-production, in demo mode, or when RHESTRA_ALLOW_ROLE_SIGNUP=enabled.
+   * The signup API applies the same list server-side.
+   */
+  get signupRoles(): string[] {
+    const all = ["member", "oracle", "arbitrator", "governance"];
+    if (optional("RHESTRA_ALLOW_ROLE_SIGNUP")?.toLowerCase() === "enabled") return all;
+    if (!this.isProduction || this.demoSessionsEnabled) return all;
+    return ["member"];
+  },
+  /**
+   * Demo protocol dataset on first boot. Explicit RHESTRA_SEED_DEMO wins;
+   * otherwise seeded in development and empty in production (a real
+   * deployment starts with no organizations, commitments or pools, and the
+   * console renders empty states until real data arrives).
+   */
+  get seedDemoState(): boolean {
+    const v = optional("RHESTRA_SEED_DEMO")?.toLowerCase();
+    if (v === "enabled") return true;
+    if (v === "disabled") return false;
+    return !this.isProduction;
   },
   /** Public site info used in JSON-LD and legal pages. */
   contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "otemaach@gmail.com",

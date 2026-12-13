@@ -85,7 +85,10 @@ export function createSession(opts: {
   const payload: SessionPayload = {
     sid: randomUUID(),
     role: opts.role,
-    orgId: opts.role === "member" ? opts.orgId ?? "org_kilifi" : undefined,
+    // The workspace is carried for every authenticated role: operator
+    // roles (oracle/arbitrator/governance) also act on behalf of an org,
+    // and dropping it would break org-scoped reads and email routing.
+    orgId: opts.role === "visitor" ? undefined : opts.orgId ?? "org_kilifi",
     providerId: opts.providerId ?? "p_demo",
     label: opts.label.slice(0, 80),
     email: opts.email?.slice(0, 120),

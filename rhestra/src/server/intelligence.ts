@@ -248,6 +248,23 @@ export function evidenceAnalyst(): AgentReport {
 export function treasuryAnalyst(orgId: string): AgentReport {
   const s = getState();
   const org = s.organizations.find((o) => o.id === orgId) ?? s.organizations[0];
+  if (!org) {
+    return {
+      agent: "Treasury Analyst",
+      role: "Forecasts scheduled capital requirements",
+      headline: "No organizations yet - nothing to forecast.",
+      metrics: [],
+      findings: [
+        {
+          severity: "info",
+          title: "Empty protocol state",
+          detail: "Create a workspace account to start tracking treasury obligations.",
+        },
+      ],
+      recommendation: "Sign up or join a workspace; scheduled obligations appear here once commitments exist.",
+      permissions: "read-only",
+    };
+  }
   const mine = s.commitments.filter((c) => c.orgId === org.id);
   const scheduled = mine
     .filter((c) => ["published", "partially_funded", "funded"].includes(c.status))

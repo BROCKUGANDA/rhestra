@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { clientIp, rateLimit } from "@/server/rate-limit";
 import { logger } from "@/server/logger";
-import { createAccount } from "@/server/accounts";
+import { accountEmailsForOrg, createAccount } from "@/server/accounts";
 import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/session";
 import { getState, persist } from "@/server/store";
 import { workspaceIdFromName } from "@/lib/protocol/workspaces";
 import { welcomeEmail } from "@/server/email";
+import { config } from "@/server/config";
+import { apiError, rateLimitedError } from "@/server/api-response";
+import type { Role } from "@/lib/protocol/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +34,9 @@ const bodySchema = z.object({
     .regex(/^org_[a-z0-9][a-z0-9_]{1,38}$/, "Workspace ID must look like org_acme (lowercase letters, numbers, underscores).")
     .optional(),
   workspaceName: z.string().trim().min(2).max(60).optional(),
+  // Console role bound to the account. The server only accepts roles from
+  // config.signupRoles (member-only in production unless explicitly opened).
+  role: z.enum(["member", "oracle", "arbitrator", "governance"]).optional(),
 }).refine((v) => Boolean(v.orgId || v.workspaceName), {
   message: "Choose a workspace ID (org_…) or a workspace name to create one.",
   path: ["orgId"],
@@ -39,28 +45,27 @@ const bodySchema = z.object({
 export async function POST(req: Request) {
   const rl = rateLimit(`signup:${clientIp(req)}`, { limit: 6, windowMs: 60_000 });
   if (!rl.ok) {
-    return NextResponse.json(
-      { error: "rate_limited", message: "Too many attempts. Try again shortly." },
-      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
-    );
+    return rateLimitedError("rate_limited", rl.retryAfterSeconds);
   }
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json(
-      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid sign-up request." },
-      { status: 400 }
-    );
+    return apiError("invalid_body", parsed.error.issues[0]?.message);
   }
 
   const orgId = parsed.data.orgId ?? workspaceIdFromName(parsed.data.workspaceName!);
-  const result = await createAccount({ ...parsed.data, orgId });
+  const requestedRole: Role = parsed.data.role ?? "member";
+  const allowedRoles = config.signupRoles as Role[];
+  if (!allowedRoles.includes(requestedRole)) {
+    return apiError(
+      "role_not_allowed",
+      `The ${requestedRole} role cannot be self-assigned on this deployment. Allowed: ${allowedRoles.join(", ")}.`,
+      { extra: { allowedRoles } }
+    );
+  }
+  const result = await createAccount({ ...parsed.data, orgId, role: requestedRole });
   if (!result.ok) {
-    const message =
-      result.code === "email_taken"
-        ? "An account with this email already exists. Sign in instead."
-        : "Workspace ID must look like org_acme (lowercase letters, numbers, underscores).";
-    return NextResponse.json({ error: result.code, message }, { status: result.code === "email_taken" ? 409 : 400 });
+    return apiError(result.code);
   }
 
   const account = result.account;
@@ -86,7 +91,7 @@ export async function POST(req: Request) {
     log.info("workspace created at signup", { workspace: orgId });
   }
   const { token, payload } = createSession({
-    role: "member",
+    role: requestedRole,
     orgId: account.orgId,
     label: account.label,
     email: account.email,
@@ -94,6 +99,10 @@ export async function POST(req: Request) {
   const res = NextResponse.json({ ok: true, session: payload });
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
   log.info("signup issued session", { workspace: account.orgId });
-  void welcomeEmail(account.email, account.orgId, parsed.data.workspaceName).catch(() => {});
+  // Welcome mail: to the new member, plus a copy to the workspace address
+  // book so the rest of the org sees the account join.
+  void welcomeEmail(account.email, account.orgId, parsed.data.workspaceName, {
+    cc: accountEmailsForOrg(account.orgId).filter((e) => e !== account.email),
+  }).catch((e) => log.warn("welcome email failed", { detail: String(e).slice(0, 160) }));
   return res;
 }

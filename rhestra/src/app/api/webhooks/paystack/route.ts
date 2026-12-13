@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   }
 
   const provider = getPaymentProvider();
-  if (!provider.supportsWebhook) {
+  if (!provider || !provider.supportsWebhook) {
     return NextResponse.json(
       { error: "webhook_unavailable", message: "No live payment provider configured; the sandbox provider has no webhook." },
       { status: 503 }
