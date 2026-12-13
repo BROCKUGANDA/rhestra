@@ -46,11 +46,18 @@ curl localhost:4001/snapshot/utxo   # initial UTxO set
    node (Mithril snapshot), run:
    `--testnet-magic 1 --node-socket node.socket --network preprod`
    plus cardano signing/verifying keys (fuel wallet).
+   ⚠️ Attempted 2026-12-12 on this workstation: latest preprod
+   snapshot is **20.51 GiB**; three download attempts died on
+   connection resets / WSL service hangs under parallel-transfer
+   load (max ~6.5G unpacked). Abandoned as too large for this link —
+   do this on the VPS (or a host with unmetered bandwidth), where
+   Mithril restore completes in <20 min per upstream docs.
 2. **Blockfrost backend** — `--blockfrost <file>` with a *real*
    Blockfrost project ID. ⚠️ Demeter keys do **not** work here: the
    backend derives the network environment from the Blockfrost
    project-ID format (`Unknown environment` otherwise). Do not
-   specify `--testnet-magic`/`--mainnet` in this mode.
+   specify `--testnet-magic`/`--mainnet` in this mode. This is the
+   recommended production path until the VPS node exists.
 
 Set `HYDRA_API_URL=http://<host>:4001` on the app service only when
 the node is reachable from it (private network/VPS; the API has no
