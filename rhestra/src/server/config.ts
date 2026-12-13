@@ -139,6 +139,15 @@ export const config = {
     if (v === "disabled") return false;
     return !this.isProduction;
   },
+  /**
+   * One-click judge demo login (POST /api/demo-login). Default OFF; only
+   * RHESTRA_DEMO_LOGIN=enabled turns it on. Unlike the demo-session harness
+   * it never mints arbitrary roles: it issues a fixed member session for the
+   * first workspace, so judges can explore without credentials.
+   */
+  get demoLoginEnabled(): boolean {
+    return optional("RHESTRA_DEMO_LOGIN")?.toLowerCase() === "enabled";
+  },
   /** Public site info used in JSON-LD and legal pages. */
   contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "otemaach@gmail.com",
   /** Resend transactional email (server/email.ts). Unset = emails skipped. */

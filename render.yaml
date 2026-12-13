@@ -51,6 +51,10 @@ services:
         sync: false
       - key: RHESTRA_CHAIN_MODE
         value: preprod
+      # One-click judge demo login (fixed member session; never mints
+      # arbitrary roles). Enable only on demo deployments.
+      - key: RHESTRA_DEMO_LOGIN
+        sync: false
       # Operator wallet signs publish/fund/settle server-side. Set ONE:
       # RHSTRA_OPERATOR_MNEMONIC (24 words, Render secret env) or place the
       # mnemonic file on the persistent disk and set

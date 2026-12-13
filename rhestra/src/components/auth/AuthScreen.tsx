@@ -193,7 +193,15 @@ function StrengthMeter({ score }: { score: number }) {
 /* Auth screen                                                      */
 /* ---------------------------------------------------------------- */
 
-export function AuthScreen({ mode, allowedRoles }: { mode: "signin" | "signup"; allowedRoles?: Role[] }) {
+export function AuthScreen({
+  mode,
+  allowedRoles,
+  demoLoginEnabled,
+}: {
+  mode: "signin" | "signup";
+  allowedRoles?: Role[];
+  demoLoginEnabled?: boolean;
+}) {
   const router = useRouter();
   const { refreshSession, pushToast } = useAppState();
 
@@ -209,6 +217,7 @@ export function AuthScreen({ mode, allowedRoles }: { mode: "signin" | "signup"; 
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [attempted, setAttempted] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
 
   const strength = mode === "signup" ? strengthScore(password) : 0;
   const latticeStrength = mode === "signup" ? strength / 4 : 0;
@@ -298,6 +307,26 @@ export function AuthScreen({ mode, allowedRoles }: { mode: "signin" | "signup"; 
     }
   }
 
+  async function demoLogin() {
+    setDemoBusy(true);
+    setFormError(null);
+    try {
+      const res = await fetch("/api/demo-login", { method: "POST" });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (!res.ok || !data?.ok) {
+        setFormError(data?.message ?? "Demo login is unavailable right now.");
+        return;
+      }
+      pushToast({ title: "Demo session opened", detail: "Signed in as a member of the demo workspace.", tone: "success" });
+      await refreshSession();
+      router.replace("/console");
+    } catch {
+      setFormError("Network unavailable. Try the demo again in a moment.");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
   const isSignin = mode === "signin";
   const pwToggle = (
     <button
@@ -358,6 +387,22 @@ export function AuthScreen({ mode, allowedRoles }: { mode: "signin" | "signup"; 
                 ? "Your session is a signed cookie bound to your workspace role. Capital never moves because an interface said so."
                 : "An account binds your email to a workspace in the simulated preprod deployment. Sessions last 8 hours."}
             </p>
+
+            {demoLoginEnabled ? (
+              <div className="mt-5 rounded-card border border-violet-singularity/30 bg-violet-singularity/5 px-4 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => void demoLogin()}
+                  disabled={demoBusy}
+                  className="flex w-full items-center justify-center gap-2 rounded-[8px] border border-violet-singularity/50 bg-violet-singularity/10 px-4 py-2.5 text-[13px] font-medium text-porcelain transition-colors duration-micro hover:bg-violet-singularity/20 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {demoBusy ? "Opening demo…" : "One-click demo login"}
+                </button>
+                <p className="mt-1.5 text-center text-2xs leading-relaxed text-mist">
+                  For judges: opens a member session on the demo workspace - no credentials needed.
+                </p>
+              </div>
+            ) : null}
 
             <form className="mt-6 space-y-5" onSubmit={submit} noValidate>
               <LatticeField
