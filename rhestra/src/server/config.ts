@@ -104,7 +104,11 @@ export const config = {
   contactEmail: optional("RHESTRA_CONTACT_EMAIL") ?? "otemaach@gmail.com",
   /** Resend transactional email (server/email.ts). Unset = emails skipped. */
   resendApiKey: optional("RESEND_API_KEY"),
-  emailFrom: optional("EMAIL_FROM") ?? "Rhestra <noreply@rhestra.aiazimara.com>",
+  // Default sender domain is the account's verified Resend domain
+  // (aiazimara.com — free plan allows one domain; subdomain senders
+  // need their own verified domain, see docs/HYDRA.md sibling notes
+  // in scripts/setup-resend.mjs).
+  emailFrom: optional("EMAIL_FROM") ?? "Rhestra <noreply@aiazimara.com>",
   /** --- Postgres/Redis migration phase-1 (append-only; see MIGRATION-POSTGRES-REDIS.md) --- */
   /** Protocol-lock backend: "redis" only when explicitly selected; default "memory". */
   get lockBackend(): "memory" | "redis" {
